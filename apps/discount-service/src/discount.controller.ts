@@ -3,6 +3,7 @@ import { requireEnv } from '@csm/config';
 import { DiscountService } from './discount.service';
 import { ValidateVoucherDto } from './dto/validate-voucher.dto';
 import { CreateVoucherDto } from './dto/create-voucher.dto';
+import { UpdateVoucherDto } from './dto/update-voucher.dto';
 import { CreateFlashSaleDto } from './dto/create-flash-sale.dto';
 import { UpdateFlashSaleDto } from './dto/update-flash-sale.dto';
 import { CreateComboDto } from './dto/create-combo.dto';
@@ -129,6 +130,24 @@ export class DiscountController {
     return this.discountService.toggleVoucher(id);
   }
 
+  @Patch(['vouchers/:id', 'discounts/vouchers/:id'])
+  async updateVoucher(@Param('id') id: string, @Body() dto: UpdateVoucherDto, @Req() req?: any) {
+    const role = req?.headers?.['x-user-role'];
+    if (role !== 'ADMIN') {
+      throw new ForbiddenException('Chỉ ADMIN mới có quyền sửa voucher');
+    }
+    return this.discountService.updateVoucher(id, dto);
+  }
+
+  @Delete(['vouchers/:id', 'discounts/vouchers/:id'])
+  async deleteVoucher(@Param('id') id: string, @Req() req?: any) {
+    const role = req?.headers?.['x-user-role'];
+    if (role !== 'ADMIN') {
+      throw new ForbiddenException('Chỉ ADMIN mới có quyền xoá voucher');
+    }
+    return this.discountService.deleteVoucher(id);
+  }
+
   @Get(['flash-sales', 'discounts/flash-sales'])
   getAllFlashSales() {
     return this.discountService.getAllFlashSales();
@@ -171,6 +190,29 @@ export class DiscountController {
   deleteFlashSale(@Param('id') id: string, @Req() req?: any) {
     assertAdmin(req, 'xoá chiến dịch Flash Sale');
     return this.discountService.deleteFlashSale(id);
+  }
+
+  /** Suất Giờ Vàng còn lại của ca đang chạy và của khách hiện tại (FE giới hạn số lượng trong giỏ). */
+  @Get(['flash-sales/current/quota', 'discounts/flash-sales/current/quota'])
+  getFlashSaleQuota(@Req() req?: any) {
+    return this.discountService.getFlashSaleQuota(req?.headers?.['x-user-id']);
+  }
+
+  /** order-service gọi nội bộ để giữ suất Giờ Vàng cho đơn (có khoá dòng, chống bán vượt suất). */
+  @Post(['flash-sales/claim', 'discounts/flash-sales/claim'])
+  claimFlashSale(
+    @Body() body: { orderId: string; userId: string; items: Array<{ productId: string; quantity: number }> },
+    @Req() req?: any,
+  ) {
+    assertInternalOrAdmin(req);
+    return this.discountService.claimFlashSaleForOrder(body?.orderId, body?.userId, body?.items || []);
+  }
+
+  /** order-service gọi nội bộ khi huỷ đơn / rollback để trả suất về đúng ca. */
+  @Post(['flash-sales/release', 'discounts/flash-sales/release'])
+  releaseFlashSale(@Body('orderId') orderId: string, @Req() req?: any) {
+    assertInternalOrAdmin(req);
+    return this.discountService.releaseFlashSaleForOrder(orderId);
   }
 
   @Post(['flash-sales/record-purchase', 'discounts/flash-sales/record-purchase'])
@@ -229,6 +271,16 @@ export class DiscountController {
   deleteCombo(@Param('id') id: string, @Req() req?: any) {
     assertAdmin(req, 'xoá combo');
     return this.discountService.deleteCombo(id);
+  }
+
+  /** order-service gọi nội bộ để giữ suất combo (khoá dòng, chống bán vượt suất khi đặt đồng thời). */
+  @Post(['combos/claim', 'discounts/combos/claim'])
+  claimComboPurchases(
+    @Body('combos') combos: Array<{ comboId: string; quantity: number }>,
+    @Req() req?: any,
+  ) {
+    assertInternalOrAdmin(req);
+    return this.discountService.claimComboPurchases(combos || []);
   }
 
   @Post(['combos/record-purchase', 'discounts/combos/record-purchase'])
