@@ -1,6 +1,21 @@
-import { Controller, Get, Post, Patch, Body, Param, Query, HttpException, HttpStatus, UseGuards, Req, Optional } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Body,
+  Param,
+  Query,
+  HttpException,
+  HttpStatus,
+  UseGuards,
+  Req,
+  Optional,
+  OnModuleInit,
+  OnModuleDestroy,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, LessThan, Not } from 'typeorm';
 import { randomUUID } from 'crypto';
 import axios from 'axios';
 import { requireEnv } from '@csm/config';
@@ -18,8 +33,22 @@ const PAYMENT_SERVICE_URL = process.env.PAYMENT_SERVICE_URL || 'http://localhost
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3006';
 const DISCOUNT_SERVICE_URL = process.env.DISCOUNT_SERVICE_URL || 'http://localhost:3007';
 
+/** Số phút tối đa chờ khách thanh toán online trước khi hệ thống tự huỷ đơn và trả hàng đang giữ về kho. */
+export function getPaymentTimeoutMinutes(): number {
+  const v = Number(process.env.ORDER_PAYMENT_TIMEOUT_MINUTES);
+  return Number.isFinite(v) && v > 0 ? v : 15;
+}
+
+function getExpiryCheckIntervalMs(): number {
+  const v = Number(process.env.ORDER_EXPIRY_CHECK_INTERVAL_MS);
+  return Number.isFinite(v) && v >= 5000 ? v : 60_000;
+}
+
 @Controller('orders')
-export class OrderController {
+export class OrderController implements OnModuleInit, OnModuleDestroy {
+  private expiryTimer?: NodeJS.Timeout;
+  private expiryRunning = false;
+
   constructor(
     @InjectRepository(Order)
     private readonly orderRepository: Repository<Order>,
@@ -29,6 +58,66 @@ export class OrderController {
     @InjectRepository(OrderReview)
     private readonly orderReviewRepository?: Repository<OrderReview>,
   ) {}
+
+  onModuleInit() {
+    // Không chạy job nền khi chạy unit test (jest đặt NODE_ENV=test)
+    if (process.env.NODE_ENV === 'test' || process.env.ORDER_EXPIRY_JOB === 'off') return;
+    this.expiryTimer = setInterval(() => {
+      this.expireUnpaidOrders().catch((e) =>
+        console.error('[OrderService] Job tự huỷ đơn quá hạn thanh toán lỗi:', e?.message || e),
+      );
+    }, getExpiryCheckIntervalMs());
+    this.expiryTimer.unref?.();
+    console.log(
+      `[OrderService] Bật job tự huỷ đơn online chưa thanh toán sau ${getPaymentTimeoutMinutes()} phút`,
+    );
+  }
+
+  onModuleDestroy() {
+    if (this.expiryTimer) clearInterval(this.expiryTimer);
+  }
+
+  /**
+   * SAGA TIMEOUT: tìm các đơn thanh toán online (MoMo / VNPay / thẻ ATM) vẫn PENDING quá hạn
+   * và huỷ chúng qua đúng luồng huỷ đơn thường (release-stock, hoàn voucher, suất Giờ Vàng, combo).
+   * Trả về danh sách mã đơn đã huỷ.
+   */
+  async expireUnpaidOrders(now: Date = new Date()): Promise<string[]> {
+    if (this.expiryRunning) return [];
+    this.expiryRunning = true;
+    try {
+      const cutoff = new Date(now.getTime() - getPaymentTimeoutMinutes() * 60_000);
+      const expired = await this.orderRepository.find({
+        where: {
+          status: OrderStatus.PENDING,
+          // Đơn COD được xác nhận ngay khi đặt; chỉ đơn thanh toán online mới nằm ở PENDING chờ cổng thanh toán
+          payment_method: Not('COD'),
+          created_at: LessThan(cutoff),
+        },
+        select: ['id'],
+        take: 100,
+      });
+
+      const internalReq = { headers: { 'x-internal-secret': process.env.INTERNAL_SECRET || '' } };
+      const cancelled: string[] = [];
+      for (const { id } of expired) {
+        try {
+          // Kiểm tra lại ngay trước khi huỷ: đơn có thể vừa được thanh toán (PAID) sau lần quét
+          const fresh = await this.orderRepository.findOne({ where: { id } });
+          if (!fresh || fresh.status !== OrderStatus.PENDING) continue;
+          await this.updateOrderStatus(id, { status: OrderStatus.CANCELLED } as UpdateOrderStatusDto, internalReq);
+          cancelled.push(id);
+          console.log(`[OrderService] Tự huỷ đơn ${id}: quá ${getPaymentTimeoutMinutes()} phút chưa thanh toán`);
+        } catch (err: any) {
+          // Đơn có thể vừa được thanh toán / huỷ ở nơi khác -> bỏ qua, lần quét sau sẽ thử lại nếu vẫn PENDING
+          console.warn(`[OrderService] Không tự huỷ được đơn ${id}:`, err?.message || err);
+        }
+      }
+      return cancelled;
+    } finally {
+      this.expiryRunning = false;
+    }
+  }
 
   @Get('health')
   getHealth() {
