@@ -23,6 +23,12 @@ import { Order, OrderStatus } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderReview } from './entities/order-review.entity';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import {
+  StoreSettingsService,
+  computeShippingFee,
+  defaultStoreSettings,
+  isPaymentMethodEnabled,
+} from './settings/store-settings.service';
 
 import { CreateOrderDto, UpdateOrderStatusDto } from './dto/create-order.dto';
 import { QueryOrderDto, QueryMyOrderDto } from './dto/query-order.dto';
@@ -57,7 +63,14 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @InjectRepository(OrderReview)
     private readonly orderReviewRepository?: Repository<OrderReview>,
+    @Optional()
+    private readonly storeSettings?: StoreSettingsService,
   ) {}
+
+  /** Cấu hình cửa hàng hiện hành (không có service, vd. unit test cũ, thì dùng mặc định). */
+  private async getSettings() {
+    return this.storeSettings ? this.storeSettings.get() : defaultStoreSettings();
+  }
 
   onModuleInit() {
     // Không chạy job nền khi chạy unit test (jest đặt NODE_ENV=test)
@@ -68,9 +81,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       );
     }, getExpiryCheckIntervalMs());
     this.expiryTimer.unref?.();
-    console.log(
-      `[OrderService] Bật job tự huỷ đơn online chưa thanh toán sau ${getPaymentTimeoutMinutes()} phút`,
-    );
+    console.log('[OrderService] Bật job tự huỷ đơn thanh toán online quá hạn (thời gian chờ lấy từ trang Cài đặt)');
   }
 
   onModuleDestroy() {
@@ -86,7 +97,10 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     if (this.expiryRunning) return [];
     this.expiryRunning = true;
     try {
-      const cutoff = new Date(now.getTime() - getPaymentTimeoutMinutes() * 60_000);
+      const timeoutMinutes = this.storeSettings
+        ? (await this.storeSettings.get()).paymentTimeoutMinutes
+        : getPaymentTimeoutMinutes();
+      const cutoff = new Date(now.getTime() - timeoutMinutes * 60_000);
       const expired = await this.orderRepository.find({
         where: {
           status: OrderStatus.PENDING,
@@ -107,7 +121,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
           if (!fresh || fresh.status !== OrderStatus.PENDING) continue;
           await this.updateOrderStatus(id, { status: OrderStatus.CANCELLED } as UpdateOrderStatusDto, internalReq);
           cancelled.push(id);
-          console.log(`[OrderService] Tự huỷ đơn ${id}: quá ${getPaymentTimeoutMinutes()} phút chưa thanh toán`);
+          console.log(`[OrderService] Tự huỷ đơn ${id}: quá ${timeoutMinutes} phút chưa thanh toán`);
         } catch (err: any) {
           // Đơn có thể vừa được thanh toán / huỷ ở nơi khác -> bỏ qua, lần quét sau sẽ thử lại nếu vẫn PENDING
           console.warn(`[OrderService] Không tự huỷ được đơn ${id}:`, err?.message || err);
@@ -134,6 +148,15 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
 
     if ((!items || items.length === 0) && (!combos || combos.length === 0)) {
       throw new HttpException('Đơn hàng phải có ít nhất 1 sản phẩm hoặc combo', HttpStatus.BAD_REQUEST);
+    }
+
+    // --- BƯỚC 0.0: PHƯƠNG THỨC THANH TOÁN PHẢI ĐANG ĐƯỢC BẬT Ở TRANG CÀI ĐẶT ---
+    const settings = await this.getSettings();
+    if (!isPaymentMethodEnabled(paymentMethod, settings)) {
+      throw new HttpException(
+        'Phương thức thanh toán này đang tạm ngưng, vui lòng chọn phương thức khác',
+        HttpStatus.BAD_REQUEST,
+      );
     }
 
     // --- BƯỚC 0.1: XÁC THỰC CHI NHÁNH TỒN TẠI (INVENTORY SERVICE) ---
@@ -396,7 +419,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
 
     // --- BƯỚC 1.5: XÁC THỰC VOUCHER TỪ DISCOUNT SERVICE (NẾU CÓ TRUYỀN VOUCHER CODE) ---
     const subtotal = verifiedItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
-    const shippingFee = subtotal >= 150000 ? 0 : 15000;
+    const shippingFee = computeShippingFee(subtotal, settings);
     let discountAmount = 0;
     let appliedVoucherCode: string | null = null;
 

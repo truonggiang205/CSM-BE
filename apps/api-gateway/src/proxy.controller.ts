@@ -13,6 +13,7 @@ const SERVICE_MAP: Record<string, string> = {
   branches: process.env.INVENTORY_SERVICE_URL || 'http://localhost:3003',
   inventory: process.env.INVENTORY_SERVICE_URL || 'http://localhost:3003',
   orders: process.env.ORDER_SERVICE_URL || 'http://localhost:3004',
+  settings: process.env.ORDER_SERVICE_URL || 'http://localhost:3004',
   payments: process.env.PAYMENT_SERVICE_URL || 'http://localhost:3005',
   notifications: process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3006',
   uploads: process.env.PRODUCT_SERVICE_URL || 'http://localhost:3002',
@@ -77,6 +78,11 @@ function isPublicEndpoint(method: string, pathUrl: string): boolean {
     ) {
       return true;
     }
+  }
+
+  // 2a. Cấu hình cửa hàng (phí ship, mốc freeship, phương thức thanh toán, liên hệ) cho khách
+  if (m === 'GET' && (normPath === '/settings' || normPath === '/settings/')) {
+    return true;
   }
 
   // 2b. Dữ liệu trang chủ (banner + sản phẩm nổi bật) cho khách
