@@ -152,6 +152,7 @@ services:
       NOTIFICATION_SERVICE_URL: http://notification-service:${NOTIFICATION_PORT:-3006}
       DISCOUNT_SERVICE_URL: http://discount-service:${DISCOUNT_PORT:-3007}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
+      ORDER_PAYMENT_TIMEOUT_MINUTES: ${ORDER_PAYMENT_TIMEOUT_MINUTES:-15}
     ports:
       - "${ORDER_PORT:-3004}:${ORDER_PORT:-3004}"
     depends_on:
