@@ -34,6 +34,7 @@ import { Roles } from './decorators/roles.decorator';
 import { CreateCategoryDto } from './dto/create-category.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 import { CreateProductDto } from './dto/create-product.dto';
+import { normalizeProductDetails } from './dto/product-details.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { QueryProductDto } from './dto/query-product.dto';
 import { MulterExceptionFilter } from './filters/multer-exception.filter';
@@ -266,6 +267,7 @@ export class ProductController {
       name: body.name.trim(),
       sku,
       category: category || undefined,
+      details: normalizeProductDetails(body.details),
     });
     return this.productRepository.save(product);
   }
@@ -295,6 +297,7 @@ export class ProductController {
     if (body.is_featured !== undefined) product.is_featured = body.is_featured;
     if (body.is_active !== undefined) product.is_active = body.is_active;
     if (body.curator_note !== undefined) product.curator_note = body.curator_note;
+    if (body.details !== undefined) product.details = normalizeProductDetails(body.details);
 
     return this.productRepository.save(product);
   }
