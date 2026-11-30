@@ -1,0 +1,48 @@
+# Ma trận phân quyền theo vai trò
+
+Hệ thống CSM có 4 vai trò: **ADMIN** (quản trị toàn chuỗi), **BRANCH_MANAGER** (quản lý một chi nhánh), **STAFF** (nhân viên bán hàng của một chi nhánh) và **CUSTOMER** (khách hàng).
+
+Quản lý và nhân viên luôn bị khoá vào chi nhánh `branch_id` ghi trong tài khoản. Tài khoản quản lý hoặc nhân viên chưa được gán chi nhánh sẽ không xem hay xử lý được đơn nào.
+
+## Bảng quyền
+
+| Chức năng | ADMIN | BRANCH_MANAGER | STAFF | CUSTOMER |
+| :--- | :---: | :---: | :---: | :---: |
+| Dashboard vận hành (đơn cần xử lý, cảnh báo kho) | Toàn chuỗi | Chi nhánh mình | Chi nhánh mình | ✗ |
+| Biểu đồ doanh thu theo kỳ (7 ngày, 30 ngày, theo năm) | ✓ | ✓ | ✗ | ✗ |
+| Xem danh sách và chi tiết đơn | Toàn chuỗi | Chi nhánh mình | Chi nhánh mình | Đơn của mình |
+| Duyệt đơn `PENDING → CONFIRMED` | ✓ | ✓ | ✓ | ✗ |
+| Thu tiền COD `CONFIRMED → PAID` | ✓ | ✓ | ✓ | ✗ |
+| Giao hàng `CONFIRMED/PAID → SHIPPED` | ✓ | ✓ | ✓ | ✗ |
+| Huỷ đơn chưa thanh toán (`PENDING`, `CONFIRMED`) | ✓ | ✓ | ✓ | Đơn của mình |
+| Huỷ đơn đã thanh toán `PAID → CANCELLED` (hoàn tiền) | ✓ | ✓ | ✗ | ✗ |
+| Xem tồn kho, lịch sử xuất nhập kho | Mọi chi nhánh | Chi nhánh mình | Chi nhánh mình (chỉ xem) | ✗ |
+| Nhập kho (`POST /inventory/add-stock`) | ✓ | Chi nhánh mình | ✗ | ✗ |
+| Giao diện trang chủ (banner, thông báo, khu sản phẩm) | ✓ | Chi nhánh mình | ✗ | ✗ |
+| Đánh dấu sản phẩm nổi bật | ✓ | ✓ | ✗ | ✗ |
+| Thêm, sửa, ẩn sản phẩm và danh mục | ✓ | ✗ | ✗ | ✗ |
+| Voucher, Giờ Vàng, Combo | ✓ | ✗ | ✗ | ✗ |
+| Quản lý chi nhánh | ✓ | ✗ | ✗ | ✗ |
+| Danh sách người dùng (`GET /auth/users`) | ✓ | ✓ | ✗ | ✗ |
+| Danh sách email nhận tin (`GET /notifications/newsletter/subscribers`) | ✓ | ✗ | ✗ | ✗ |
+| Cài đặt cửa hàng (`PUT /settings`) | ✓ | ✗ | ✗ | ✗ |
+| Hồ sơ cá nhân, ảnh đại diện, đổi mật khẩu | ✓ | ✓ | ✓ | ✓ |
+
+## Lý do nghiệp vụ cho vai trò nhân viên
+
+- Nhân viên đứng quầy cần xử lý trọn vòng đời đơn của chi nhánh: duyệt đơn, thu tiền khi giao COD, giao hàng và huỷ đơn khi khách đổi ý hoặc hết hàng.
+- Huỷ đơn **đã thanh toán** phát sinh hoàn tiền cho khách, nên cần quản lý chi nhánh chịu trách nhiệm.
+- Nhân viên cần tra tồn kho để tư vấn khách, nhưng **nhập kho** làm thay đổi số liệu tài sản nên do quản lý thực hiện. Khi thấy hàng sắp hết, nhân viên báo quản lý.
+- Báo cáo doanh thu theo kỳ và danh sách tài khoản (email, số điện thoại) là thông tin quản trị, nhân viên không cần.
+
+## Nơi kiểm tra quyền
+
+- **BE (nguồn quyết định):** `order.controller.ts` (`updateOrderStatus`, `getAllOrders`, `getOrderById`), `inventory-service` `RolesGuard`, `auth.service.ts` (`getUsers`), `store-settings.controller.ts`, `discount.controller.ts`, `storefront.controller.ts`, `notification.controller.ts`.
+- **FE (ẩn menu, chặn route, ẩn nút):** `src/routes/index.tsx`, `src/layouts/AdminLayout.tsx`, `DashboardPage.tsx`, `InventoryPage.tsx`, `OrderDetailDrawer.tsx`.
+
+## Tài khoản demo
+
+| Email | Mật khẩu | Vai trò | Chi nhánh |
+| :--- | :--- | :--- | :--- |
+| `staff.q1@csm.vn` | `Staff@123456` | STAFF | `br-01` |
+| `staff.q2@csm.vn` | `Staff@123456` | STAFF | `br-02` (tạo bởi `scripts/seed-data.ts`) |

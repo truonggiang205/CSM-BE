@@ -227,6 +227,20 @@ describe('Order Service Query Tests (CSM-29: GET /orders/my, GET /orders, GET /o
       );
     });
 
+    it('STAFF xem đơn chi nhánh mình -> Thành công; chi nhánh khác / chưa gán chi nhánh -> 403', async () => {
+      const staffReq = { user: { id: 'staff-02', role: 'STAFF', branch_id: 'br-02' }, headers: {} };
+      const found = await orderController.getOrderById('order-002', staffReq);
+      expect(found.id).toBe('order-002');
+
+      const otherReq = { user: { id: 'staff-01', role: 'STAFF', branch_id: 'br-01' }, headers: {} };
+      await expect(orderController.getOrderById('order-002', otherReq)).rejects.toThrow(
+        new HttpException('Nhân viên chỉ được xem đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN),
+      );
+
+      const noBranchReq = { user: { id: 'staff-x', role: 'STAFF' }, headers: {} };
+      await expect(orderController.getOrderById('order-002', noBranchReq)).rejects.toThrow(HttpException);
+    });
+
     it('ADMIN xem đơn của bất kỳ chi nhánh/khách hàng nào -> Thành công', async () => {
       const mockReq = { user: { id: 'admin-01', role: 'ADMIN' }, headers: {} };
       const found = await orderController.getOrderById('order-002', mockReq);
