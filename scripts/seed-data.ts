@@ -80,6 +80,87 @@ const seedCategories = [
   },
 ];
 
+/**
+ * Thông tin chi tiết mẫu cho một số sản phẩm (trang chi tiết sản phẩm).
+ * Sản phẩm không có trong danh sách này sẽ chỉ hiện mô tả; admin bổ sung ở form sản phẩm.
+ * Chỉ nạp khi sản phẩm chưa có details để không ghi đè dữ liệu admin đã sửa.
+ */
+const seedProductDetails: Record<string, Record<string, string>> = {
+  'SKU-DRK-001': {
+    origin: 'Việt Nam',
+    brand: 'CSM',
+    manufacturer: 'Pha chế tại quầy cửa hàng CSM',
+    ingredients: 'Hồng trà\nSữa tươi\nĐường\nTrân châu đen',
+    storage: 'Dùng ngon nhất trong 2 giờ sau khi pha\nBảo quản lạnh nếu chưa dùng ngay',
+    usage: 'Lắc đều trước khi uống',
+    servingSize: '1 ly 500ml',
+    calories: '≈ 350 kcal',
+    sugar: '≈ 35 g',
+  },
+  'SKU-DRK-002': {
+    origin: 'Việt Nam',
+    brand: 'CSM',
+    manufacturer: 'Pha chế tại quầy cửa hàng CSM',
+    ingredients: 'Cà phê Robusta rang xay\nSữa đặc\nĐá viên',
+    storage: 'Dùng ngay sau khi pha để giữ hương vị',
+    usage: 'Khuấy đều trước khi uống',
+    servingSize: '1 ly 350ml',
+    calories: '≈ 180 kcal',
+  },
+  'SKU-DRK-005': {
+    origin: 'Việt Nam',
+    brand: 'La Vie',
+    ingredients: 'Nước khoáng thiên nhiên',
+    storage: 'Nơi khô ráo, thoáng mát\nTránh ánh nắng trực tiếp',
+    usage: 'Ngon hơn khi uống lạnh',
+    servingSize: '1 chai 500ml',
+    calories: '0 kcal',
+  },
+  'SKU-SNK-003': {
+    origin: 'Indonesia',
+    brand: 'Danisa',
+    ingredients: 'Bột mì\nBơ\nĐường\nTrứng',
+    storage: 'Nơi khô ráo, thoáng mát\nĐậy kín hộp sau khi mở',
+    warnings: 'Có chứa gluten, sữa, trứng',
+    servingSize: '200g / hộp',
+  },
+  'SKU-NDL-003': {
+    origin: 'Việt Nam',
+    brand: 'Hảo Hảo',
+    manufacturer: 'Acecook Việt Nam',
+    ingredients: 'Vắt mì\nGói súp tôm chua cay\nGói dầu gia vị',
+    storage: 'Nơi khô ráo, thoáng mát',
+    usage: 'Cho gói gia vị vào ly\nChế nước sôi đến vạch, đậy nắp 3 phút\nTrộn đều và dùng nóng',
+    warnings: 'Cẩn thận nước sôi khi chế',
+  },
+  'SKU-NDL-004': {
+    origin: 'Việt Nam',
+    brand: 'CSM Kitchen',
+    manufacturer: 'Bếp trung tâm CSM',
+    ingredients: 'Cơm Nhật\nCá hồi\nSốt mayonnaise\nRong biển',
+    storage: 'Bảo quản lạnh 2°C – 8°C\nDùng trong ngày',
+    usage: 'Hâm bằng lò vi sóng 20 giây nếu thích dùng ấm',
+    warnings: 'Có chứa cá, trứng',
+  },
+  'SKU-MLK-001': {
+    origin: 'Việt Nam',
+    brand: 'Vinamilk',
+    manufacturer: 'Công ty CP Sữa Việt Nam (Vinamilk)',
+    ingredients: 'Sữa bò tươi\nĐường',
+    storage: 'Nơi khô ráo, thoáng mát\nSau khi mở hộp nên dùng hết ngay',
+    usage: 'Ngon hơn khi uống lạnh',
+    servingSize: '1 hộp 180ml',
+  },
+  'SKU-PER-002': {
+    origin: 'Việt Nam',
+    brand: 'Lifebuoy',
+    manufacturer: 'Unilever Việt Nam',
+    usage: 'Lấy một lượng gel vừa đủ ra lòng bàn tay\nXoa đều đến khi khô, không cần rửa lại bằng nước',
+    storage: 'Đậy nắp sau khi dùng\nTránh xa nguồn lửa',
+    warnings: 'Chỉ dùng ngoài da\nTránh tiếp xúc với mắt',
+  },
+};
+
 const seedProducts = [
   // 1. Đồ uống & Giải khát (6 sản phẩm)
   {
@@ -738,6 +819,7 @@ async function runSeed() {
         description: p.description,
         base_price: p.base_price,
         category: targetCat,
+        details: seedProductDetails[p.sku] || null,
       });
       await prodRepo.save(prod);
       prodsCreated++;
@@ -747,6 +829,7 @@ async function runSeed() {
       prod.description = p.description;
       prod.base_price = p.base_price;
       prod.category = targetCat!;
+      if (!prod.details && seedProductDetails[p.sku]) prod.details = seedProductDetails[p.sku];
       await prodRepo.save(prod);
       prodsUpdated++;
       console.log(`  🔄 Cập nhật sản phẩm: [${prod.sku}] ${prod.name}`);

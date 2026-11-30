@@ -1,4 +1,5 @@
-import { IsNotEmpty, IsString, IsNumber, Min, Max, MaxLength, MinLength, Matches, IsOptional, IsBoolean, IsInt } from 'class-validator';
+import { IsNotEmpty, IsString, IsNumber, Min, Max, MaxLength, MinLength, Matches, IsOptional, IsBoolean, IsInt, ValidateNested } from 'class-validator';
+import { ProductDetailsDto } from './product-details.dto';
 import { Transform, Type } from 'class-transformer';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -50,4 +51,10 @@ export class CreateProductDto {
   @IsOptional()
   @IsString()
   curator_note?: string;
+
+  /** Thông tin chi tiết cho trang sản phẩm (xuất xứ, thành phần, dinh dưỡng...). Gửi null để xoá. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ProductDetailsDto)
+  details?: ProductDetailsDto | null;
 }

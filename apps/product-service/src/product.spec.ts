@@ -444,4 +444,35 @@ describe('ProductController & RolesGuard Unit Tests', () => {
       ).rejects.toThrow('đã tồn tại');
     });
   });
+
+  describe('Thông tin chi tiết sản phẩm (xuất xứ, thành phần, dinh dưỡng)', () => {
+    const { plainToInstance } = require('class-transformer');
+    const { validate } = require('class-validator');
+    const { UpdateProductDto } = require('./dto/update-product.dto');
+
+    it('Tạo sản phẩm kèm details -> cắt khoảng trắng, bỏ trường rỗng và khoá lạ', async () => {
+      mockProductRepo.findOne.mockResolvedValue(null);
+      const res = await controller.createProduct({
+        name: 'Sữa tươi',
+        base_price: 9000,
+        details: { origin: '  Việt Nam ', brand: '', calories: '62 kcal', hacker: 'x' },
+      } as any);
+      expect(res.details).toEqual({ origin: 'Việt Nam', calories: '62 kcal' });
+    });
+
+    it('Sửa sản phẩm: gửi details rỗng hoặc null -> xoá về null; không gửi -> giữ nguyên', async () => {
+      const product: any = { id: 'p1', name: 'Sữa', details: { origin: 'Việt Nam' } };
+      mockProductRepo.findOne.mockResolvedValue(product);
+      await controller.updateProduct('p1', { name: 'Sữa tươi' } as any);
+      expect(product.details).toEqual({ origin: 'Việt Nam' });
+      await controller.updateProduct('p1', { details: { origin: '   ' } } as any);
+      expect(product.details).toBeNull();
+    });
+
+    it('DTO chặn trường quá dài trong details', async () => {
+      const dto = plainToInstance(UpdateProductDto, { details: { origin: 'x'.repeat(101) } });
+      const errs = await validate(dto);
+      expect(JSON.stringify(errs)).toContain('Xuất xứ tối đa 100 ký tự');
+    });
+  });
 });
