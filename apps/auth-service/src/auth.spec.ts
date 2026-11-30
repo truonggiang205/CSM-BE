@@ -292,8 +292,9 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
       ).rejects.toThrow(new BadRequestException('Mật khẩu mới phải khác mật khẩu hiện tại'));
     });
 
-    it('Khách hàng gọi danh sách người dùng -> ForbiddenException; Admin thì được', async () => {
+    it('Khách hàng / nhân viên gọi danh sách người dùng -> ForbiddenException; Admin thì được', async () => {
       await expect(authService.getUsers(UserRole.CUSTOMER)).rejects.toThrow(ForbiddenException);
+      await expect(authService.getUsers(UserRole.STAFF)).rejects.toThrow(ForbiddenException);
       await expect(authService.getUsers(UserRole.ADMIN)).resolves.toHaveLength(1);
     });
   });

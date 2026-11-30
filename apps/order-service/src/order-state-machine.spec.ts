@@ -224,5 +224,75 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
         new HttpException('Quản lý chi nhánh chỉ được cập nhật đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN),
       );
     });
+
+    it('BRANCH_MANAGER chưa được gán chi nhánh -> Bị từ chối 403 Forbidden', async () => {
+      const mockReq = { user: { id: 'mgr-x', role: 'BRANCH_MANAGER' }, headers: {} };
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CONFIRMED }, mockReq),
+      ).rejects.toThrow(new HttpException('Tài khoản chưa được phân công chi nhánh', HttpStatus.FORBIDDEN));
+    });
+  });
+
+  describe('4. Nghiệp vụ nhân viên bán hàng (STAFF)', () => {
+    const staffReq = { user: { id: 'staff-01', role: 'STAFF', branch_id: 'br-01' }, headers: {} };
+
+    it('STAFF duyệt đơn PENDING -> CONFIRMED tại chi nhánh mình -> Thành công', async () => {
+      const updated = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CONFIRMED }, staffReq);
+      expect(updated.status).toBe(OrderStatus.CONFIRMED);
+    });
+
+    it('STAFF thu tiền COD CONFIRMED -> PAID rồi giao PAID -> SHIPPED -> Thành công', async () => {
+      currentOrder.status = OrderStatus.CONFIRMED;
+      const paid = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.PAID }, staffReq);
+      expect(paid.status).toBe(OrderStatus.PAID);
+      const shipped = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.SHIPPED }, staffReq);
+      expect(shipped.status).toBe(OrderStatus.SHIPPED);
+    });
+
+    it('STAFF huỷ đơn PENDING / CONFIRMED (chưa thanh toán) -> Cho phép', async () => {
+      const cancelled = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, staffReq);
+      expect(cancelled.status).toBe(OrderStatus.CANCELLED);
+
+      currentOrder.status = OrderStatus.CONFIRMED;
+      const cancelled2 = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, staffReq);
+      expect(cancelled2.status).toBe(OrderStatus.CANCELLED);
+    });
+
+    it('STAFF huỷ đơn đã PAID -> Bị từ chối 403, cần quản lý xử lý hoàn tiền', async () => {
+      currentOrder.status = OrderStatus.PAID;
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, staffReq),
+      ).rejects.toThrow(
+        new HttpException(
+          'Đơn đã thanh toán cần quản lý chi nhánh huỷ và hoàn tiền, nhân viên không được huỷ',
+          HttpStatus.FORBIDDEN,
+        ),
+      );
+      expect(orderRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('BRANCH_MANAGER vẫn được huỷ đơn đã PAID của chi nhánh mình', async () => {
+      currentOrder.status = OrderStatus.PAID;
+      const mgrReq = { user: { id: 'mgr-01', role: 'BRANCH_MANAGER', branch_id: 'br-01' }, headers: {} };
+      const updated = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, mgrReq);
+      expect(updated.status).toBe(OrderStatus.CANCELLED);
+    });
+
+    it('STAFF cập nhật đơn của chi nhánh khác -> Bị từ chối 403 Forbidden', async () => {
+      const otherReq = { user: { id: 'staff-02', role: 'STAFF', branch_id: 'br-02' }, headers: {} };
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CONFIRMED }, otherReq),
+      ).rejects.toThrow(
+        new HttpException('Nhân viên chỉ được cập nhật đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN),
+      );
+      expect(orderRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('STAFF chưa được gán chi nhánh -> Bị từ chối 403 Forbidden', async () => {
+      const noBranchReq = { user: { id: 'staff-x', role: 'STAFF' }, headers: {} };
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CONFIRMED }, noBranchReq),
+      ).rejects.toThrow(new HttpException('Tài khoản chưa được phân công chi nhánh', HttpStatus.FORBIDDEN));
+    });
   });
 });

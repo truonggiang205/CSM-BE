@@ -713,15 +713,28 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
             HttpStatus.FORBIDDEN,
           );
         }
-      } else if (userRole === 'BRANCH_MANAGER') {
-        // Quản lý chi nhánh chỉ được thao tác trên đơn hàng thuộc chi nhánh mình phụ trách
-        if (userBranchId && order.branch_id.toString() !== userBranchId.toString()) {
+      } else if (userRole === 'BRANCH_MANAGER' || userRole === 'STAFF') {
+        // Quản lý / nhân viên chỉ được thao tác trên đơn hàng thuộc đúng chi nhánh được phân công.
+        // Tài khoản chưa gán chi nhánh thì không được xử lý đơn nào.
+        if (!userBranchId) {
+          throw new HttpException('Tài khoản chưa được phân công chi nhánh', HttpStatus.FORBIDDEN);
+        }
+        if (order.branch_id.toString() !== userBranchId.toString()) {
           throw new HttpException(
-            'Quản lý chi nhánh chỉ được cập nhật đơn hàng thuộc chi nhánh của mình',
+            userRole === 'STAFF'
+              ? 'Nhân viên chỉ được cập nhật đơn hàng thuộc chi nhánh của mình'
+              : 'Quản lý chi nhánh chỉ được cập nhật đơn hàng thuộc chi nhánh của mình',
             HttpStatus.FORBIDDEN,
           );
         }
-      } else if (userRole !== 'ADMIN' && userRole !== 'STAFF') {
+        // Nhân viên không được huỷ đơn đã thanh toán (phát sinh hoàn tiền) -> cần quản lý hoặc admin
+        if (userRole === 'STAFF' && oldStatus === OrderStatus.PAID && newStatus === OrderStatus.CANCELLED) {
+          throw new HttpException(
+            'Đơn đã thanh toán cần quản lý chi nhánh huỷ và hoàn tiền, nhân viên không được huỷ',
+            HttpStatus.FORBIDDEN,
+          );
+        }
+      } else if (userRole !== 'ADMIN') {
         throw new HttpException('Bạn không có quyền thực hiện thao tác này', HttpStatus.FORBIDDEN);
       }
     }
@@ -1068,7 +1081,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
           throw new HttpException('Bạn không có quyền xem đơn hàng của người khác', HttpStatus.FORBIDDEN);
         }
       } else if (userRole === 'BRANCH_MANAGER' || userRole === 'STAFF') {
-        if (userBranchId && found.branch_id.toString() !== userBranchId.toString()) {
+        if (!userBranchId || found.branch_id.toString() !== userBranchId.toString()) {
           throw new HttpException('Nhân viên chỉ được xem đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN);
         }
       } else if (userRole !== 'ADMIN' && userRole !== 'SYSTEM') {

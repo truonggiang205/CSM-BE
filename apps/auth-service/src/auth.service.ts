@@ -287,8 +287,8 @@ export class AuthService {
   }
 
   async getUsers(requesterRole: UserRole | undefined, role?: string) {
-    // BẢO MẬT: khách hàng không được xem danh sách tài khoản của hệ thống
-    if (!requesterRole || requesterRole === UserRole.CUSTOMER) {
+    // BẢO MẬT: khách hàng và nhân viên bán hàng không được xem danh sách tài khoản (email, SĐT) của hệ thống
+    if (!requesterRole || requesterRole === UserRole.CUSTOMER || requesterRole === UserRole.STAFF) {
       throw new ForbiddenException('Bạn không có quyền xem danh sách người dùng');
     }
     const where = role ? { role: role as UserRole } : {};

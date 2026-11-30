@@ -36,6 +36,14 @@ const seedUsers = [
     branch_id: 'br-01',
   },
   {
+    email: 'staff.q1@csm.vn',
+    full_name: 'Nhân viên Quận 1',
+    phone: '0900000004',
+    password: process.env.SEED_STAFF_PASSWORD || seedPassword,
+    role: UserRole.STAFF,
+    branch_id: 'br-01',
+  },
+  {
     email: 'customer@csm.vn',
     full_name: 'Khách hàng Demo',
     phone: '0900000003',
