@@ -7,6 +7,9 @@ import { Order } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderReview } from './entities/order-review.entity';
 import { JwtModule } from '@nestjs/jwt';
+import { StoreSetting } from './entities/store-setting.entity';
+import { StoreSettingsService } from './settings/store-settings.service';
+import { StoreSettingsController } from './settings/store-settings.controller';
 
 @Module({
   imports: [
@@ -24,7 +27,7 @@ import { JwtModule } from '@nestjs/jwt';
       useFactory: (configService: ConfigService) => ({
         type: 'mysql',
         url: configService.getOrThrow<string>('ORDER_DB_URL'),
-        entities: [Order, OrderItem, OrderReview],
+        entities: [Order, OrderItem, OrderReview, StoreSetting],
         synchronize:
           configService.get<string>('NODE_ENV') === 'development' ||
           configService.get<string>('DB_SYNC') === 'true',
@@ -37,7 +40,7 @@ import { JwtModule } from '@nestjs/jwt';
 
       inject: [ConfigService],
     }),
-    TypeOrmModule.forFeature([Order, OrderItem, OrderReview]),
+    TypeOrmModule.forFeature([Order, OrderItem, OrderReview, StoreSetting]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
@@ -46,7 +49,7 @@ import { JwtModule } from '@nestjs/jwt';
       inject: [ConfigService],
     }),
   ],
-  controllers: [OrderController],
-  providers: [],
+  controllers: [OrderController, StoreSettingsController],
+  providers: [StoreSettingsService],
 })
 export class AppModule {}
