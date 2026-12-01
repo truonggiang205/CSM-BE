@@ -80,7 +80,8 @@ function isPublicEndpoint(method: string, pathUrl: string): boolean {
       normPath.startsWith('/products') ||
       normPath.startsWith('/categories') ||
       normPath.startsWith('/branches') ||
-      normPath.startsWith('/inventory') ||
+      // Lịch sử nhập xuất kho là dữ liệu nội bộ (kèm mã đơn của khách) -> bắt buộc đăng nhập
+      (normPath.startsWith('/inventory') && !normPath.startsWith('/inventory/transactions')) ||
       normPath.startsWith('/orders/reviews/public')
     ) {
       return true;

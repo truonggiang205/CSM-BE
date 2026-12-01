@@ -908,7 +908,7 @@ async function runSuite() {
       },
     },
     async () => {
-      const res = await axios.get(`${BASE_URL}/inventory/transactions?referenceId=${order1Id}`);
+      const res = await axios.get(`${BASE_URL}/inventory/transactions?referenceId=${order1Id}`, { headers: { Authorization: `Bearer ${adminAccessToken}` } });
       return {
         status: 200,
         data: {
@@ -1096,7 +1096,7 @@ async function runSuite() {
       },
     },
     async () => {
-      const res = await axios.get(`${BASE_URL}/inventory/transactions?referenceId=${order2Id}`);
+      const res = await axios.get(`${BASE_URL}/inventory/transactions?referenceId=${order2Id}`, { headers: { Authorization: `Bearer ${adminAccessToken}` } });
       return {
         status: 200,
         data: {

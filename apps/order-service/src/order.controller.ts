@@ -433,7 +433,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
             userId: userId.toString(),
             shippingFee: shippingFee,
           },
-          { timeout: 5000 },
+          { headers: { 'x-internal-secret': process.env.INTERNAL_SECRET || '' }, timeout: 5000 },
         );
         if (discountRes.data && (discountRes.data.valid || discountRes.data.isValid)) {
           discountAmount = Number(discountRes.data.discountAmount) || 0;
@@ -1012,7 +1012,11 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
 
   @UseGuards(JwtAuthGuard)
   @Get(':id/review')
-  async getOrderReview(@Param('id') id: string) {
+  async getOrderReview(@Param('id') id: string, @Req() req: any) {
+    const order = await this.orderRepository.findOne({ where: { id } });
+    if (!order) throw new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND);
+    // Đánh giá gắn với đơn nên dùng chung quyền xem đơn (khách chỉ xem đơn của mình, nhân viên theo chi nhánh)
+    this.assertCanViewOrder(order, req);
     if (!this.orderReviewRepository) return null;
     return this.orderReviewRepository.findOne({ where: { order_id: id } });
   }
@@ -1061,35 +1065,53 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     return this.orderReviewRepository.save(review);
   }
 
+  /**
+   * Chi tiết đơn cho trang "Đơn hàng của tôi" phía khách: CHỈ chủ đơn xem được, kể cả khi đang
+   * đăng nhập bằng ADMIN / quản lý / nhân viên (họ xem đơn qua khu quản trị: GET /orders/:id).
+   * Trả 404 thay vì 403 để không lộ việc mã đơn đó có tồn tại.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('my/:id')
+  async getMyOrderById(@Param('id') id: string, @Req() req: any) {
+    const userId = req.user?.id || req.user?.sub;
+    if (!userId || userId === 'internal-system') {
+      throw new HttpException('Không xác định được danh tính người dùng', HttpStatus.UNAUTHORIZED);
+    }
+    const found = await this.orderRepository.findOne({ where: { id, user_id: String(userId) }, relations: ['items'] });
+    if (!found) throw new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND);
+    return found;
+  }
+
   @UseGuards(JwtAuthGuard)
   @Get(':id')
   async getOrderById(@Param('id') id: string, @Req() req: any) {
     const found = await this.orderRepository.findOne({ where: { id }, relations: ['items'] });
     if (!found) throw new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND);
-
-    const internalSecret = process.env.INTERNAL_SECRET;
-    const isInternalCall = Boolean(internalSecret && req.headers['x-internal-secret'] === internalSecret);
-
-    if (!isInternalCall) {
-      const user = req.user;
-      const userRole = user?.role;
-      const userId = user?.id || user?.sub;
-      const userBranchId = user?.branch_id;
-
-      if (userRole === 'CUSTOMER') {
-        if (found.user_id !== userId) {
-          throw new HttpException('Bạn không có quyền xem đơn hàng của người khác', HttpStatus.FORBIDDEN);
-        }
-      } else if (userRole === 'BRANCH_MANAGER' || userRole === 'STAFF') {
-        if (!userBranchId || found.branch_id.toString() !== userBranchId.toString()) {
-          throw new HttpException('Nhân viên chỉ được xem đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN);
-        }
-      } else if (userRole !== 'ADMIN' && userRole !== 'SYSTEM') {
-        throw new HttpException('Bạn không có quyền xem đơn hàng này', HttpStatus.FORBIDDEN);
-      }
-    }
-
+    this.assertCanViewOrder(found, req);
     return found;
   }
-}
 
+  /** Quyền xem một đơn: khách chỉ đơn của mình, quản lý / nhân viên theo chi nhánh, ADMIN và gọi nội bộ xem tất cả. */
+  private assertCanViewOrder(found: Order, req: any) {
+    const internalSecret = process.env.INTERNAL_SECRET;
+    const isInternalCall = Boolean(internalSecret && req.headers?.['x-internal-secret'] === internalSecret);
+    if (isInternalCall) return;
+
+    const user = req.user;
+    const userRole = user?.role;
+    const userId = user?.id || user?.sub;
+    const userBranchId = user?.branch_id;
+
+    if (userRole === 'CUSTOMER') {
+      if (found.user_id !== userId) {
+        throw new HttpException('Bạn không có quyền xem đơn hàng của người khác', HttpStatus.FORBIDDEN);
+      }
+    } else if (userRole === 'BRANCH_MANAGER' || userRole === 'STAFF') {
+      if (!userBranchId || found.branch_id.toString() !== userBranchId.toString()) {
+        throw new HttpException('Nhân viên chỉ được xem đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN);
+      }
+    } else if (userRole !== 'ADMIN' && userRole !== 'SYSTEM') {
+      throw new HttpException('Bạn không có quyền xem đơn hàng này', HttpStatus.FORBIDDEN);
+    }
+  }
+}

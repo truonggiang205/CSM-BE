@@ -103,7 +103,9 @@ describe('Order Service Query Tests (CSM-29: GET /orders/my, GET /orders, GET /o
         return Promise.resolve([filtered.slice(skip, skip + take), filtered.length]);
       }),
       findOne: jest.fn().mockImplementation((options) => {
-        const found = sampleOrders.find((o) => o.id === options.where.id);
+        const found = sampleOrders.find(
+          (o) => o.id === options.where.id && (options.where.user_id === undefined || o.user_id === options.where.user_id),
+        );
         return Promise.resolve(found ? { ...found } : null);
       }),
       createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder),
@@ -255,6 +257,46 @@ describe('Order Service Query Tests (CSM-29: GET /orders/my, GET /orders, GET /o
       };
       const found = await orderController.getOrderById('order-002', mockReq);
       expect(found.id).toBe('order-002');
+    });
+  });
+
+  describe('4. GET /orders/my/:id (Trang "Đơn hàng của tôi" chỉ cho chủ đơn xem)', () => {
+    it('Chủ đơn xem đơn của mình -> Thành công', async () => {
+      const req = { user: { id: 'usr-customer-01', role: 'CUSTOMER' }, headers: {} };
+      const found = await orderController.getMyOrderById('order-001', req);
+      expect(found.id).toBe('order-001');
+    });
+
+    it('Khách khác mở đơn của người khác -> 404 (không lộ đơn có tồn tại)', async () => {
+      const req = { user: { id: 'usr-customer-02', role: 'CUSTOMER' }, headers: {} };
+      await expect(orderController.getMyOrderById('order-001', req)).rejects.toThrow(
+        new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND),
+      );
+    });
+
+    it('ADMIN / quản lý / nhân viên mở trang đơn của khách -> 404 (phải xem qua khu quản trị)', async () => {
+      for (const user of [
+        { id: 'admin-01', role: 'ADMIN' },
+        { id: 'mgr-01', role: 'BRANCH_MANAGER', branch_id: 'br-01' },
+        { id: 'staff-01', role: 'STAFF', branch_id: 'br-01' },
+      ]) {
+        await expect(orderController.getMyOrderById('order-001', { user, headers: {} })).rejects.toThrow(
+          new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND),
+        );
+      }
+    });
+  });
+
+  describe('5. GET /orders/:id/review (Đánh giá dùng chung quyền xem đơn)', () => {
+    it('Khách xem đánh giá đơn người khác -> 403; chủ đơn -> Thành công', async () => {
+      await expect(
+        orderController.getOrderReview('order-003', { user: { id: 'usr-customer-01', role: 'CUSTOMER' }, headers: {} }),
+      ).rejects.toThrow(new HttpException('Bạn không có quyền xem đơn hàng của người khác', HttpStatus.FORBIDDEN));
+
+      // Không có repository đánh giá trong module test -> trả null nhưng KHÔNG bị chặn
+      await expect(
+        orderController.getOrderReview('order-003', { user: { id: 'usr-customer-02', role: 'CUSTOMER' }, headers: {} }),
+      ).resolves.toBeNull();
     });
   });
 });
