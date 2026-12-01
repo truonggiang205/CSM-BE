@@ -38,6 +38,7 @@ Quản lý và nhân viên luôn bị khoá vào chi nhánh `branch_id` ghi tron
 ## Nơi kiểm tra quyền
 
 - **BE (nguồn quyết định):** `order.controller.ts` (`updateOrderStatus`, `getAllOrders`, `getOrderById`), `inventory-service` `RolesGuard`, `auth.service.ts` (`getUsers`), `store-settings.controller.ts`, `discount.controller.ts`, `storefront.controller.ts`, `notification.controller.ts`.
+- **Danh tính người dùng:** API Gateway xác thực JWT rồi gắn `x-user-id`, `x-user-role`, `x-branch-id` kèm `x-gateway-auth` (= `INTERNAL_SECRET`). Mỗi service con chạy middleware `trustGatewayIdentityHeaders()` (`libs/config`): request không đến từ Gateway hay service nội bộ sẽ bị xoá các header này, nên gọi thẳng vào cổng 3002–3007 không giả được quyền ADMIN.
 - **FE (ẩn menu, chặn route, ẩn nút):** `src/routes/index.tsx`, `src/layouts/AdminLayout.tsx`, `DashboardPage.tsx`, `InventoryPage.tsx`, `OrderDetailDrawer.tsx`.
 
 ## Tài khoản demo

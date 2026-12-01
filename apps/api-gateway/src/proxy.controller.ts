@@ -63,7 +63,14 @@ function isPublicEndpoint(method: string, pathUrl: string): boolean {
   }
 
   // 1. Auth public endpoints
-  if (normPath.startsWith('/auth/register') || normPath.startsWith('/auth/login') || normPath.startsWith('/auth/refresh')) {
+  if (
+    normPath.startsWith('/auth/register') ||
+    normPath.startsWith('/auth/login') ||
+    normPath.startsWith('/auth/refresh') ||
+    normPath.startsWith('/auth/logout') ||
+    normPath.startsWith('/auth/forgot-password') ||
+    normPath.startsWith('/auth/reset-password')
+  ) {
     return true;
   }
 
@@ -268,6 +275,9 @@ export class ProxyController {
     delete headers['x-user-email'];
     delete headers['x-user-role'];
     delete headers['x-branch-id'];
+    delete headers['x-internal-secret'];
+    // Đánh dấu request đi qua Gateway để service con tin các header x-user-* bên dưới
+    headers['x-gateway-auth'] = process.env.INTERNAL_SECRET;
 
     const isPublic = isPublicEndpoint(req.method, req.path);
     const authHeader = req.headers.authorization;

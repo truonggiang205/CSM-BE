@@ -1,23 +1,42 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { JwtService } from '@nestjs/jwt';
-import { UnauthorizedException, ConflictException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  UnauthorizedException,
+  ConflictException,
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { AuthService } from './auth.service';
 import { User, UserRole } from './entities/user.entity';
+import { RefreshToken } from './entities/refresh-token.entity';
 
 describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
   let authService: AuthService;
   let userRepository: any;
   let jwtService: any;
+  let refreshTokenRepository: any;
+
+  const mockSessions: RefreshToken[] = [];
+  const matches = (row: any, where: any) =>
+    Object.entries(where).every(([k, v]: [string, any]) => {
+      if (v && typeof v === 'object' && v._type === 'isNull') return row[k] === null || row[k] === undefined;
+      if (v && typeof v === 'object' && v._type === 'lessThan') return row[k] < v._value;
+      return row[k] === v;
+    });
 
   const mockUsers: Array<Partial<User> & { id: string; email: string; password_hash: string }> = [];
 
   beforeEach(async () => {
     mockUsers.length = 0;
+    mockSessions.length = 0;
+    delete process.env.SMTP_HOST;
     process.env.JWT_SECRET = 'unit-test-jwt-secret-key-min-32-chars!!';
     process.env.JWT_REFRESH_SECRET = 'unit-test-refresh-secret-key-min-32-chars';
 
@@ -46,9 +65,26 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
       find: jest.fn().mockImplementation(async () => mockUsers),
     };
 
+    refreshTokenRepository = {
+      insert: jest.fn().mockImplementation(async (row: any) => {
+        mockSessions.push({ created_at: new Date(), ...row });
+      }),
+      findOne: jest.fn().mockImplementation(
+        async (query: any) => mockSessions.find((r) => matches(r, query.where)) || null,
+      ),
+      update: jest.fn().mockImplementation(async (where: any, patch: any) => {
+        mockSessions.filter((r) => matches(r, where)).forEach((r) => Object.assign(r, patch));
+      }),
+      delete: jest.fn().mockImplementation(async (where: any) => {
+        for (let i = mockSessions.length - 1; i >= 0; i--) {
+          if (matches(mockSessions[i], where)) mockSessions.splice(i, 1);
+        }
+      }),
+    };
+
     jwtService = {
       sign: jest.fn().mockImplementation((payload: any, options: any) => {
-        return `mock-jwt-token-${payload.type}-${payload.sub}`;
+        return `mock-jwt-token-${payload.type}-${payload.sub}${payload.jti ? '|' + payload.jti : ''}`;
       }),
       verify: jest.fn().mockImplementation((token: string, options: any) => {
         if (token.includes('invalid')) {
@@ -57,7 +93,8 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
         if (token.includes('access')) {
           return { sub: 'usr-01', email: 'test@csm.vn', role: UserRole.CUSTOMER, type: 'access' };
         }
-        return { sub: 'usr-01', email: 'test@csm.vn', role: UserRole.CUSTOMER, type: 'refresh' };
+        const [, jti] = token.split('|');
+        return { sub: 'usr-01', email: 'test@csm.vn', role: UserRole.CUSTOMER, type: 'refresh', jti: jti || 'jti-valid' };
       }),
     };
 
@@ -67,6 +104,10 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
         {
           provide: getRepositoryToken(User),
           useValue: userRepository,
+        },
+        {
+          provide: getRepositoryToken(RefreshToken),
+          useValue: refreshTokenRepository,
         },
         {
           provide: JwtService,
@@ -208,12 +249,35 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
         created_at: new Date(),
         updated_at: new Date(),
       });
+      mockSessions.push({
+        id: 'jti-valid',
+        user_id: 'usr-01',
+        expires_at: new Date(Date.now() + 3600_000),
+        revoked_at: null,
+        created_at: new Date(),
+      });
     });
 
-    it('Refresh với Refresh Token hợp lệ -> Cấp cặp token mới', async () => {
+    it('Refresh với Refresh Token hợp lệ -> Cấp access token mới, giữ refresh token của phiên', async () => {
       const res = await authService.refreshToken('valid-refresh-token');
-      expect(res.accessToken).toBeDefined();
-      expect(res.refreshToken).toBeDefined();
+      expect(res.accessToken).toContain('mock-jwt-token-access');
+      expect(res.refreshToken).toBe('valid-refresh-token');
+    });
+
+    it('Refresh sau khi đăng xuất (phiên bị thu hồi) -> UnauthorizedException', async () => {
+      await expect(authService.logout('valid-refresh-token')).resolves.toEqual({ message: 'Đăng xuất thành công' });
+      await expect(authService.refreshToken('valid-refresh-token')).rejects.toThrow(
+        new UnauthorizedException('Phiên đăng nhập đã kết thúc, vui lòng đăng nhập lại'),
+      );
+    });
+
+    it('Refresh token không có trong DB (token cũ không có jti / phiên lạ) -> UnauthorizedException', async () => {
+      await expect(authService.refreshToken('valid-refresh-token|jti-unknown')).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('Đăng xuất không có token / token hỏng -> vẫn trả thành công', async () => {
+      await expect(authService.logout()).resolves.toEqual({ message: 'Đăng xuất thành công' });
+      await expect(authService.logout('invalid-token')).resolves.toEqual({ message: 'Đăng xuất thành công' });
     });
 
     it('Refresh với Access Token (type claim check) -> Từ chối bằng UnauthorizedException', async () => {
@@ -278,7 +342,9 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
         currentPassword: 'OldPass123!',
         newPassword: 'NewPass456!',
       });
-      expect(res.message).toBe('Đổi mật khẩu thành công');
+      expect(res.message).toContain('Đổi mật khẩu thành công');
+      expect(res.accessToken).toBeDefined();
+      expect(res.refreshToken).toBeDefined();
       const login = await authService.login({ email: 'test@csm.vn', password: 'NewPass456!' });
       expect(login.accessToken).toBeDefined();
     });
@@ -296,6 +362,108 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
       await expect(authService.getUsers(UserRole.CUSTOMER)).rejects.toThrow(ForbiddenException);
       await expect(authService.getUsers(UserRole.STAFF)).rejects.toThrow(ForbiddenException);
       await expect(authService.getUsers(UserRole.ADMIN)).resolves.toHaveLength(1);
+    });
+  });
+
+  describe('4b. Bảo mật phiên, khoá đăng nhập sai, quên mật khẩu', () => {
+    beforeEach(async () => {
+      mockUsers.push({
+        id: 'usr-01',
+        email: 'test@csm.vn',
+        password_hash: await bcrypt.hash('CorrectPass123!', 4),
+        role: UserRole.CUSTOMER,
+        branch_id: null as any,
+        failed_login_attempts: 0,
+        locked_until: null,
+        reset_code_attempts: 0,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+    });
+
+    it('Đổi mật khẩu -> refresh token cũ bị thu hồi, phiên hiện tại nhận token mới dùng được', async () => {
+      const oldLogin = await authService.login({ email: 'test@csm.vn', password: 'CorrectPass123!' });
+      const res = await authService.changePassword('usr-01', {
+        currentPassword: 'CorrectPass123!',
+        newPassword: 'NewPass456!',
+      });
+      await expect(authService.refreshToken(oldLogin.refreshToken)).rejects.toThrow(UnauthorizedException);
+      await expect(authService.refreshToken(res.refreshToken)).resolves.toHaveProperty('accessToken');
+    });
+
+    it('Sai mật khẩu 5 lần -> tạm khoá (429), kể cả nhập đúng khi đang khoá', async () => {
+      for (let i = 0; i < 4; i++) {
+        await expect(authService.login({ email: 'test@csm.vn', password: 'Wrong' + i })).rejects.toThrow(
+          UnauthorizedException,
+        );
+      }
+      const fifth = authService.login({ email: 'test@csm.vn', password: 'Wrong5' });
+      await expect(fifth).rejects.toThrow(HttpException);
+      await fifth.catch((e: HttpException) => expect(e.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS));
+      await authService
+        .login({ email: 'test@csm.vn', password: 'CorrectPass123!' })
+        .then(() => fail('phải bị khoá'))
+        .catch((e: HttpException) => expect(e.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS));
+    });
+
+    it('Đăng nhập đúng -> đặt lại bộ đếm sai', async () => {
+      await expect(authService.login({ email: 'test@csm.vn', password: 'Wrong' })).rejects.toThrow();
+      await authService.login({ email: 'test@csm.vn', password: 'CorrectPass123!' });
+      expect(mockUsers[0].failed_login_attempts).toBe(0);
+    });
+
+    it('Quên mật khẩu: email lạ và email có thật trả cùng thông báo; chưa cấu hình SMTP thì trả devCode', async () => {
+      const unknown = await authService.forgotPassword('nobody@csm.vn');
+      const known = await authService.forgotPassword('TEST@csm.vn');
+      expect(unknown.message).toBe(known.message);
+      expect(unknown.devCode).toBeUndefined();
+      expect(known.devCode).toMatch(/^\d{6}$/);
+      // Gửi lại ngay trong 60 giây -> không tạo mã mới
+      const again = await authService.forgotPassword('test@csm.vn');
+      expect(again.devCode).toBeUndefined();
+    });
+
+    it('Đặt lại mật khẩu bằng OTP -> đăng nhập được bằng mật khẩu mới, các phiên cũ bị thu hồi', async () => {
+      const oldLogin = await authService.login({ email: 'test@csm.vn', password: 'CorrectPass123!' });
+      const { devCode } = await authService.forgotPassword('test@csm.vn');
+      const wrong = devCode === '000000' ? '111111' : '000000';
+      await expect(
+        authService.resetPassword({ email: 'test@csm.vn', code: wrong, newPassword: 'Reset@123' }),
+      ).rejects.toThrow(BadRequestException);
+      await authService.resetPassword({ email: 'test@csm.vn', code: devCode!, newPassword: 'Reset@123' });
+      await expect(authService.login({ email: 'test@csm.vn', password: 'Reset@123' })).resolves.toHaveProperty(
+        'accessToken',
+      );
+      await expect(authService.refreshToken(oldLogin.refreshToken)).rejects.toThrow(UnauthorizedException);
+      // Mã đã dùng thì không dùng lại được
+      await expect(
+        authService.resetPassword({ email: 'test@csm.vn', code: devCode!, newPassword: 'Other@123' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('Nhập sai OTP 5 lần -> mã bị huỷ, nhập đúng sau đó cũng không được', async () => {
+      const { devCode } = await authService.forgotPassword('test@csm.vn');
+      const wrong = devCode === '000000' ? '111111' : '000000';
+      for (let i = 0; i < 5; i++) {
+        await expect(
+          authService.resetPassword({ email: 'test@csm.vn', code: wrong, newPassword: 'Reset@123' }),
+        ).rejects.toThrow(BadRequestException);
+      }
+      await expect(
+        authService.resetPassword({ email: 'test@csm.vn', code: devCode!, newPassword: 'Reset@123' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('Mật khẩu quá 72 byte -> BadRequest; đăng ký trùng email đồng thời (ER_DUP_ENTRY) -> 409', async () => {
+      await expect(
+        authService.register({ email: 'long@csm.vn', password: 'a'.repeat(73) }),
+      ).rejects.toThrow(BadRequestException);
+      userRepository.save.mockImplementationOnce(async () => {
+        throw Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' });
+      });
+      await expect(authService.register({ email: 'race@csm.vn', password: 'Password1' })).rejects.toThrow(
+        ConflictException,
+      );
     });
   });
 

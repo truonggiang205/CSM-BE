@@ -75,8 +75,33 @@ function requireEnv(name) {
   return value;
 }
 
+const IDENTITY_HEADERS = ['x-user-id', 'x-user-email', 'x-user-role', 'x-branch-id'];
+const GATEWAY_AUTH_HEADER = 'x-gateway-auth';
+
+/**
+ * Middleware cho các microservice phía sau API Gateway.
+ * Header danh tính (x-user-id, x-user-role, ...) chỉ được tin khi request đến từ Gateway
+ * (kèm x-gateway-auth) hoặc từ service nội bộ (kèm x-internal-secret) đúng INTERNAL_SECRET.
+ * Mọi request khác (ví dụ gọi thẳng vào cổng 3002/3004) bị xoá các header này để không giả mạo được quyền ADMIN.
+ */
+function trustGatewayIdentityHeaders() {
+  return function (req, _res, next) {
+    const secret = process.env.INTERNAL_SECRET;
+    const headers = req.headers || {};
+    const trusted =
+      Boolean(secret) && (headers[GATEWAY_AUTH_HEADER] === secret || headers['x-internal-secret'] === secret);
+    if (!trusted) {
+      for (const h of IDENTITY_HEADERS) delete headers[h];
+    }
+    delete headers[GATEWAY_AUTH_HEADER];
+    next();
+  };
+}
+
 module.exports = {
   createEnvValidator,
   requireEnv,
+  trustGatewayIdentityHeaders,
+  GATEWAY_AUTH_HEADER,
   MIN_SECRET_LENGTH,
 };

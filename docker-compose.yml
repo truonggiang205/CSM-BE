@@ -49,6 +49,14 @@ services:
       AUTH_DB_URL: mysql://${MYSQL_USER:-root}:${MYSQL_PASSWORD:?Vui lòng cấu hình MYSQL_PASSWORD trong .env}@${MYSQL_HOST:-mysql}:${MYSQL_PORT:-3306}/csm_auth
       JWT_SECRET: ${JWT_SECRET:?Vui lòng cấu hình JWT_SECRET trong .env}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Vui lòng cấu hình JWT_REFRESH_SECRET trong .env}
+      INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
+      # Quên mật khẩu: gửi mã OTP qua email (bỏ trống SMTP_* = in mã ra log, dev trả kèm mã)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       # Ảnh đại diện lưu chung volume với ảnh sản phẩm để api-gateway phục vụ trực tiếp
       UPLOAD_DIR: /app/uploads
     volumes:
@@ -82,6 +90,7 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       DB_SYNC: ${DB_SYNC:-false}
       PRODUCT_DB_URL: mysql://${MYSQL_USER:-root}:${MYSQL_PASSWORD:?Vui lòng cấu hình MYSQL_PASSWORD trong .env}@${MYSQL_HOST:-mysql}:${MYSQL_PORT:-3306}/csm_product
+      INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
       UPLOAD_DIR: /app/uploads
     volumes:
       - product_uploads:/app/uploads
@@ -215,6 +224,7 @@ services:
       PORT: ${NOTIFICATION_PORT:-3006}
       NOTIFICATION_PORT: ${NOTIFICATION_PORT:-3006}
       NODE_ENV: ${NODE_ENV:-development}
+      INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
     ports:
       - "${NOTIFICATION_PORT:-3006}:${NOTIFICATION_PORT:-3006}"
     networks:
@@ -272,6 +282,7 @@ services:
       PORT: ${PORT:-8000}
       NODE_ENV: ${NODE_ENV:-development}
       ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       JWT_SECRET: ${JWT_SECRET:?Vui lòng cấu hình JWT_SECRET trong .env}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
       AUTH_SERVICE_URL: http://auth-service:${AUTH_PORT:-3001}
