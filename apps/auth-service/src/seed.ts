@@ -85,6 +85,9 @@ async function runSeed() {
       existing.branch_id = (item.branch_id || null) as any;
       existing.full_name = existing.full_name || item.full_name;
       existing.phone = existing.phone || item.phone;
+      // Mở khoá tài khoản demo nếu trước đó bị khoá do nhập sai mật khẩu
+      existing.failed_login_attempts = 0;
+      existing.locked_until = null;
       await userRepo.save(existing);
       console.log(`Updated user: ${item.email} (${item.role})`);
     } else {

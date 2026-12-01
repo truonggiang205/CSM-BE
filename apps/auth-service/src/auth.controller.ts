@@ -14,6 +14,7 @@ import {
   UseInterceptors,
   UploadedFile,
   NotFoundException,
+  HttpCode,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
@@ -27,6 +28,9 @@ import { LoginDto } from './dto/login.dto';
 import { RefreshDto } from './dto/refresh.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
+import { LogoutDto } from './dto/logout.dto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 
 @Controller('auth')
 export class AuthController {
@@ -38,7 +42,6 @@ export class AuthController {
   }
 
   @Post('register')
-
   register(@Body() body: RegisterDto) {
     return this.authService.register(body);
   }
@@ -51,6 +54,27 @@ export class AuthController {
   @Post('refresh')
   refresh(@Body() body: RefreshDto) {
     return this.authService.refreshToken(body.refreshToken);
+  }
+
+  /** Đăng xuất: thu hồi refresh token của phiên này (không cần access token còn hạn) */
+  @Post('logout')
+  @HttpCode(200)
+  logout(@Body() body: LogoutDto) {
+    return this.authService.logout(body.refreshToken);
+  }
+
+  /** Quên mật khẩu: gửi mã OTP 6 số qua email */
+  @Post('forgot-password')
+  @HttpCode(200)
+  forgotPassword(@Body() body: ForgotPasswordDto) {
+    return this.authService.forgotPassword(body.email);
+  }
+
+  /** Đặt lại mật khẩu bằng mã OTP */
+  @Post('reset-password')
+  @HttpCode(200)
+  resetPassword(@Body() body: ResetPasswordDto) {
+    return this.authService.resetPassword(body);
   }
 
   @UseGuards(AuthGuard)

@@ -11,8 +11,11 @@ Quyền truy cập được xác định chính xác theo mã nguồn thực t�
 | :--- | :--- | :--- | :--- | :---: | :--- |
 | `GET` | `/api/v1/auth/health` | **Public** (Không cần token) | Không | `200` | Kiểm tra tình trạng hoạt động (Healthcheck) của Auth Service |
 | `POST` | `/api/v1/auth/register` | **Public** (Không cần token) | Body: `email`, `password`, `fullName` | `201`, `400`, `409` | Đăng ký tài khoản khách hàng mới.<br>**Bảo mật:** Luôn ép cứng `role: CUSTOMER` và `branch_id: null`, triệt tiêu hoàn toàn privilege escalation. Mật khẩu hash bằng `bcryptjs` ($2b$, salt rounds = 10). |
-| `POST` | `/api/v1/auth/login` | **Public** (Không cần token) | Body: `email`, `password` | `200`, `400`, `401` | Đăng nhập hệ thống. Trả về Access Token (15m) và Refresh Token (7d). Hỗ trợ tương thích ngược với hash `$2b$` native trước đây. |
-| `POST` | `/api/v1/auth/refresh` | **Public** (Không cần token) | Body: `refreshToken` | `200`, `401` | Cấp cặp token mới.<br>**Bảo mật:** Bắt buộc claim `type === 'refresh'`, từ chối tuyệt đối nếu client truyền Access Token. |
+| `POST` | `/api/v1/auth/login` | **Public** (Không cần token) | Body: `email`, `password` | `200`, `400`, `401`, `429` | Đăng nhập hệ thống. Trả về Access Token (15m) và Refresh Token (7d, lưu phiên trong bảng `refresh_tokens`). Sai mật khẩu 5 lần liên tiếp thì tạm khoá 5 phút (`429`). Hỗ trợ tương thích ngược với hash `$2b$` native trước đây. |
+| `POST` | `/api/v1/auth/refresh` | **Public** (Không cần token) | Body: `refreshToken` | `200`, `401` | Cấp access token mới (đọc lại role/chi nhánh hiện tại), giữ nguyên refresh token của phiên.<br>**Bảo mật:** Bắt buộc claim `type === 'refresh'`, từ chối Access Token; phiên (`jti`) phải còn trong DB và chưa bị thu hồi. |
+| `POST` | `/api/v1/auth/logout` | **Public** (Không cần token) | Body: `refreshToken` | `200` | Đăng xuất: thu hồi refresh token của phiên hiện tại. Luôn trả `200`. |
+| `POST` | `/api/v1/auth/forgot-password` | **Public** (Không cần token) | Body: `email` | `200`, `400`, `503` | Gửi mã OTP 6 số (hiệu lực 10 phút) qua email. Luôn trả cùng một thông báo để không lộ email đã đăng ký; mỗi email chỉ gửi lại sau 60 giây. Chưa cấu hình `SMTP_*`: mã in ra log, môi trường không phải production trả kèm `devCode`. |
+| `POST` | `/api/v1/auth/reset-password` | **Public** (Không cần token) | Body: `email`, `code`, `newPassword` | `200`, `400` | Đặt lại mật khẩu bằng OTP. Sai mã 5 lần thì mã bị huỷ. Thành công thì mở khoá đăng nhập và đăng xuất mọi thiết bị. |
 | `GET` | `/api/v1/auth/profile` | **Authenticated** (Tất cả role) | Header: `Authorization: Bearer <access_token>` | `200`, `401`, `404` | Lấy thông tin tài khoản người dùng đang đăng nhập dựa trên JWT `sub`. |
 
 ---
