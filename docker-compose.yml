@@ -57,6 +57,9 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      # Chân email OTP lấy hotline/địa chỉ từ trang Cài đặt (order-service); website hiện trong email nếu có
+      ORDER_SERVICE_URL: http://order-service:${ORDER_PORT:-3004}
+      STORE_WEBSITE_URL: ${STORE_WEBSITE_URL:-}
       REGISTER_REQUIRE_EMAIL_OTP: ${REGISTER_REQUIRE_EMAIL_OTP:-true}
       # Ảnh đại diện lưu chung volume với ảnh sản phẩm để api-gateway phục vụ trực tiếp
       UPLOAD_DIR: /app/uploads

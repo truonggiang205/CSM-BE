@@ -484,7 +484,7 @@ export class AuthService {
 
     if (isMailConfigured()) {
       try {
-        await sendOtpEmail(user.email, code, RESET_CODE_TTL_MINUTES, 'reset-password');
+        await sendOtpEmail(user.email, code, RESET_CODE_TTL_MINUTES, 'reset-password', user.full_name);
       } catch (err: any) {
         this.logger.error(`Gửi email OTP thất bại tới ${user.email}: ${err?.message}`);
         user.reset_code_sent_at = null;
