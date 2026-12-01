@@ -16,12 +16,15 @@ import * as path from 'path';
 import { AuthService } from './auth.service';
 import { User, UserRole } from './entities/user.entity';
 import { RefreshToken } from './entities/refresh-token.entity';
+import { EmailVerification } from './entities/email-verification.entity';
 
 describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
   let authService: AuthService;
   let userRepository: any;
   let jwtService: any;
   let refreshTokenRepository: any;
+  let emailVerificationRepository: any;
+  const mockVerifications: EmailVerification[] = [];
 
   const mockSessions: RefreshToken[] = [];
   const matches = (row: any, where: any) =>
@@ -36,7 +39,25 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
   beforeEach(async () => {
     mockUsers.length = 0;
     mockSessions.length = 0;
+    mockVerifications.length = 0;
     delete process.env.SMTP_HOST;
+    // Các test cũ đăng ký thẳng; nhóm test OTP đăng ký bật lại cờ này
+    process.env.REGISTER_REQUIRE_EMAIL_OTP = 'false';
+    emailVerificationRepository = {
+      findOne: jest.fn().mockImplementation(
+        async (q: any) => mockVerifications.find((r) => r.email === q.where.email) || null,
+      ),
+      save: jest.fn().mockImplementation(async (row: any) => {
+        const i = mockVerifications.findIndex((r) => r.email === row.email);
+        if (i >= 0) mockVerifications[i] = { ...mockVerifications[i], ...row };
+        else mockVerifications.push({ created_at: new Date(), ...row });
+        return row;
+      }),
+      delete: jest.fn().mockImplementation(async (where: any) => {
+        const i = mockVerifications.findIndex((r) => r.email === where.email);
+        if (i >= 0) mockVerifications.splice(i, 1);
+      }),
+    };
     process.env.JWT_SECRET = 'unit-test-jwt-secret-key-min-32-chars!!';
     process.env.JWT_REFRESH_SECRET = 'unit-test-refresh-secret-key-min-32-chars';
 
@@ -108,6 +129,10 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
         {
           provide: getRepositoryToken(RefreshToken),
           useValue: refreshTokenRepository,
+        },
+        {
+          provide: getRepositoryToken(EmailVerification),
+          useValue: emailVerificationRepository,
         },
         {
           provide: JwtService,
@@ -464,6 +489,69 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
       await expect(authService.register({ email: 'race@csm.vn', password: 'Password1' })).rejects.toThrow(
         ConflictException,
       );
+    });
+  });
+
+  describe('4c. Xác thực email bằng OTP khi đăng ký', () => {
+    beforeEach(() => {
+      process.env.REGISTER_REQUIRE_EMAIL_OTP = 'true';
+    });
+
+    it('Gửi OTP -> đăng ký đúng mã thành công, mã bị xoá sau khi dùng', async () => {
+      const sent = await authService.sendRegisterOtp('New.User@csm.vn');
+      expect(sent.required).toBe(true);
+      expect(sent.devCode).toMatch(/^\d{6}$/);
+      const res = await authService.register({
+        email: 'new.user@csm.vn',
+        password: 'Password1',
+        fullName: 'Người Mới',
+        otp: sent.devCode,
+      });
+      expect(res.user.email).toBe('new.user@csm.vn');
+      expect(mockVerifications).toHaveLength(0);
+    });
+
+    it('Không có OTP / sai OTP -> BadRequest, chưa tạo tài khoản', async () => {
+      const sent = await authService.sendRegisterOtp('otp@csm.vn');
+      await expect(authService.register({ email: 'otp@csm.vn', password: 'Password1' })).rejects.toThrow(
+        BadRequestException,
+      );
+      const wrong = sent.devCode === '000000' ? '111111' : '000000';
+      await expect(
+        authService.register({ email: 'otp@csm.vn', password: 'Password1', otp: wrong }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockUsers.find((u) => u.email === 'otp@csm.vn')).toBeUndefined();
+    });
+
+    it('Sai OTP 5 lần -> mã bị huỷ, nhập đúng sau đó cũng không được', async () => {
+      const { devCode } = await authService.sendRegisterOtp('five@csm.vn');
+      const wrong = devCode === '000000' ? '111111' : '000000';
+      for (let i = 0; i < 5; i++) {
+        await expect(
+          authService.register({ email: 'five@csm.vn', password: 'Password1', otp: wrong }),
+        ).rejects.toThrow(BadRequestException);
+      }
+      await expect(
+        authService.register({ email: 'five@csm.vn', password: 'Password1', otp: devCode }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('Gửi lại trong 60 giây -> 429; email đã có tài khoản -> 409', async () => {
+      await authService.sendRegisterOtp('again@csm.vn');
+      await authService
+        .sendRegisterOtp('again@csm.vn')
+        .then(() => fail('phải chặn gửi lại'))
+        .catch((e: HttpException) => expect(e.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS));
+      mockUsers.push({ id: 'u-x', email: 'taken@csm.vn', password_hash: 'x' } as any);
+      await expect(authService.sendRegisterOtp('taken@csm.vn')).rejects.toThrow(ConflictException);
+    });
+
+    it('Mã hết hạn -> BadRequest', async () => {
+      const { devCode } = await authService.sendRegisterOtp('expired@csm.vn');
+      mockVerifications[0].expires_at = new Date(Date.now() - 1000);
+      await expect(
+        authService.register({ email: 'expired@csm.vn', password: 'Password1', otp: devCode }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 

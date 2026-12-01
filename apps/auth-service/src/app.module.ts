@@ -8,6 +8,7 @@ import { AuthService } from './auth.service';
 import { AuthGuard } from './guards/auth.guard';
 import { User } from './entities/user.entity';
 import { RefreshToken } from './entities/refresh-token.entity';
+import { EmailVerification } from './entities/email-verification.entity';
 
 @Module({
   imports: [
@@ -25,7 +26,7 @@ import { RefreshToken } from './entities/refresh-token.entity';
       useFactory: (configService: ConfigService) => ({
         type: 'mysql',
         url: configService.getOrThrow<string>('AUTH_DB_URL'),
-        entities: [User, RefreshToken],
+        entities: [User, RefreshToken, EmailVerification],
         migrations: [__dirname + '/migrations/*{.ts,.js}'],
         migrationsRun: configService.get<string>('DB_SYNC') === 'false',
         synchronize:
@@ -38,7 +39,7 @@ import { RefreshToken } from './entities/refresh-token.entity';
 
       inject: [ConfigService],
     }),
-    TypeOrmModule.forFeature([User, RefreshToken]),
+    TypeOrmModule.forFeature([User, RefreshToken, EmailVerification]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({

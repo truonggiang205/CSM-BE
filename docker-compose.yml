@@ -50,13 +50,14 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Vui lòng cấu hình JWT_SECRET trong .env}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Vui lòng cấu hình JWT_REFRESH_SECRET trong .env}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
-      # Quên mật khẩu: gửi mã OTP qua email (bỏ trống SMTP_* = in mã ra log, dev trả kèm mã)
+      # OTP đăng ký + quên mật khẩu gửi qua email (bỏ trống SMTP_* = in mã ra log, dev trả kèm mã)
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURE: ${SMTP_SECURE:-}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      REGISTER_REQUIRE_EMAIL_OTP: ${REGISTER_REQUIRE_EMAIL_OTP:-true}
       # Ảnh đại diện lưu chung volume với ảnh sản phẩm để api-gateway phục vụ trực tiếp
       UPLOAD_DIR: /app/uploads
     volumes:

@@ -29,6 +29,7 @@ import { RefreshDto } from './dto/refresh.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { LogoutDto } from './dto/logout.dto';
+import { SendRegisterOtpDto } from './dto/send-register-otp.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 
@@ -41,6 +42,14 @@ export class AuthController {
     return { status: 'ok', service: 'auth-service' };
   }
 
+  /** Bước 1 đăng ký: gửi mã OTP xác thực email */
+  @Post('register/send-otp')
+  @HttpCode(200)
+  sendRegisterOtp(@Body() body: SendRegisterOtpDto) {
+    return this.authService.sendRegisterOtp(body.email);
+  }
+
+  /** Bước 2 đăng ký: tạo tài khoản kèm mã OTP (field "otp") */
   @Post('register')
   register(@Body() body: RegisterDto) {
     return this.authService.register(body);

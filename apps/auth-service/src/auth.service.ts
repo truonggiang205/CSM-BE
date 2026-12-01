@@ -17,8 +17,9 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { User, UserRole } from './entities/user.entity';
 import { RefreshToken } from './entities/refresh-token.entity';
+import { EmailVerification } from './entities/email-verification.entity';
 import { saveAvatar, removeAvatarFile } from './utils/avatar-storage';
-import { isMailConfigured, sendResetCodeEmail } from './utils/mailer';
+import { isMailConfigured, sendOtpEmail } from './utils/mailer';
 
 export interface JwtPayload {
   sub: string;
@@ -35,7 +36,20 @@ export const LOGIN_LOCK_MINUTES = 5;
 export const RESET_CODE_TTL_MINUTES = 10;
 export const RESET_CODE_RESEND_SECONDS = 60;
 export const MAX_RESET_CODE_ATTEMPTS = 5;
+/** OTP xác thực email khi đăng ký */
+export const REGISTER_OTP_TTL_MINUTES = 10;
+export const REGISTER_OTP_RESEND_SECONDS = 60;
+export const MAX_REGISTER_OTP_ATTEMPTS = 5;
 const REFRESH_TOKEN_TTL_DAYS = 7;
+
+/** Đăng ký bắt buộc xác thực email bằng OTP (tắt bằng REGISTER_REQUIRE_EMAIL_OTP=false, ví dụ khi chạy k6/script test) */
+export function isRegisterOtpRequired(): boolean {
+  return process.env.REGISTER_REQUIRE_EMAIL_OTP !== 'false';
+}
+
+function generateOtp(): string {
+  return String(randomInt(0, 1_000_000)).padStart(6, '0');
+}
 /** bcrypt chỉ dùng 72 byte đầu của mật khẩu */
 const BCRYPT_MAX_BYTES = 72;
 /** Hash giả để so sánh khi email không tồn tại (thời gian phản hồi như nhau, khó dò email) */
@@ -82,10 +96,12 @@ export class AuthService {
     private readonly userRepository: Repository<User>,
     @InjectRepository(RefreshToken)
     private readonly refreshTokenRepository: Repository<RefreshToken>,
+    @InjectRepository(EmailVerification)
+    private readonly emailVerificationRepository: Repository<EmailVerification>,
     private readonly jwtService: JwtService,
   ) {}
 
-  async register(body: { email?: string; password?: string; fullName?: string; [key: string]: any }) {
+  async register(body: { email?: string; password?: string; fullName?: string; otp?: string; [key: string]: any }) {
     if (!body.email || typeof body.email !== 'string' || !body.email.includes('@')) {
       throw new BadRequestException('Email không hợp lệ');
     }
@@ -104,6 +120,12 @@ export class AuthService {
     const phone = normalizePhone(body.phone);
     if (phone && !PHONE_REGEX.test(phone)) {
       throw new BadRequestException('Số điện thoại không hợp lệ (bắt đầu bằng 0 hoặc +84, 10–11 chữ số)');
+    }
+
+    // Xác thực email bằng mã OTP đã gửi (bước POST /auth/register/send-otp)
+    const otpRequired = isRegisterOtpRequired();
+    if (otpRequired) {
+      await this.verifyRegisterOtp(email, body.otp);
     }
 
     const salt = await bcrypt.genSalt(10);
@@ -129,6 +151,9 @@ export class AuthService {
       }
       throw err;
     }
+    if (otpRequired) {
+      await this.emailVerificationRepository.delete({ email });
+    }
     const tokens = await this.generateTokens(saved);
 
     return {
@@ -136,6 +161,84 @@ export class AuthService {
       user: this.toPublicUser(saved),
       ...tokens,
     };
+  }
+
+  /** Bước 1 đăng ký: gửi mã OTP 6 số tới email để xác thực email là của người đăng ký */
+  async sendRegisterOtp(rawEmail: string) {
+    const email = (rawEmail || '').trim().toLowerCase();
+    if (!email.includes('@')) {
+      throw new BadRequestException('Email không hợp lệ');
+    }
+    const existing = await this.userRepository.findOne({ where: { email } });
+    if (existing) {
+      throw new ConflictException('Email đã được sử dụng');
+    }
+
+    const now = new Date();
+    const current = await this.emailVerificationRepository.findOne({ where: { email } });
+    if (current) {
+      const waited = (now.getTime() - current.sent_at.getTime()) / 1000;
+      if (waited < REGISTER_OTP_RESEND_SECONDS) {
+        const left = Math.ceil(REGISTER_OTP_RESEND_SECONDS - waited);
+        throw new HttpException(`Vui lòng chờ ${left} giây rồi gửi lại mã`, HttpStatus.TOO_MANY_REQUESTS);
+      }
+    }
+
+    const code = generateOtp();
+    await this.emailVerificationRepository.save({
+      email,
+      code_hash: await bcrypt.hash(code, 10),
+      expires_at: new Date(now.getTime() + REGISTER_OTP_TTL_MINUTES * 60_000),
+      sent_at: now,
+      attempts: 0,
+    });
+
+    const result: { message: string; required: boolean; resendAfter: number; devCode?: string } = {
+      message: `Đã gửi mã xác thực tới ${email}. Mã có hiệu lực trong ${REGISTER_OTP_TTL_MINUTES} phút.`,
+      required: isRegisterOtpRequired(),
+      resendAfter: REGISTER_OTP_RESEND_SECONDS,
+    };
+
+    if (isMailConfigured()) {
+      try {
+        await sendOtpEmail(email, code, REGISTER_OTP_TTL_MINUTES, 'register');
+      } catch (err: any) {
+        this.logger.error(`Gửi email OTP đăng ký thất bại tới ${email}: ${err?.message}`);
+        await this.emailVerificationRepository.delete({ email });
+        throw new ServiceUnavailableException('Không gửi được email lúc này, vui lòng kiểm tra lại email hoặc thử lại sau');
+      }
+    } else {
+      this.logger.warn(`[DEV] Chưa cấu hình SMTP. Mã xác thực đăng ký của ${email}: ${code}`);
+      if (process.env.NODE_ENV !== 'production') {
+        result.devCode = code;
+      }
+    }
+    return result;
+  }
+
+  private async verifyRegisterOtp(email: string, otp?: string) {
+    if (!otp) {
+      throw new BadRequestException('Vui lòng nhập mã xác thực đã gửi tới email');
+    }
+    const record = await this.emailVerificationRepository.findOne({ where: { email } });
+    if (!record || record.expires_at < new Date()) {
+      throw new BadRequestException('Mã xác thực không đúng hoặc đã hết hạn, vui lòng gửi lại mã');
+    }
+    if (record.attempts >= MAX_REGISTER_OTP_ATTEMPTS) {
+      await this.emailVerificationRepository.delete({ email });
+      throw new BadRequestException('Bạn đã nhập sai mã quá nhiều lần, vui lòng gửi lại mã mới');
+    }
+    if (!(await bcrypt.compare(otp, record.code_hash))) {
+      record.attempts += 1;
+      if (record.attempts >= MAX_REGISTER_OTP_ATTEMPTS) {
+        await this.emailVerificationRepository.delete({ email });
+        throw new BadRequestException('Bạn đã nhập sai mã quá nhiều lần, vui lòng gửi lại mã mới');
+      }
+      await this.emailVerificationRepository.save(record);
+      throw new BadRequestException(
+        `Mã xác thực không đúng (còn ${MAX_REGISTER_OTP_ATTEMPTS - record.attempts} lần thử)`,
+      );
+    }
   }
 
   async login(body: { email?: string; password?: string }) {
@@ -372,7 +475,7 @@ export class AuthService {
       return result;
     }
 
-    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const code = generateOtp();
     user.reset_code_hash = await bcrypt.hash(code, 10);
     user.reset_code_expires_at = new Date(now.getTime() + RESET_CODE_TTL_MINUTES * 60_000);
     user.reset_code_sent_at = now;
@@ -381,7 +484,7 @@ export class AuthService {
 
     if (isMailConfigured()) {
       try {
-        await sendResetCodeEmail(user.email, code, RESET_CODE_TTL_MINUTES);
+        await sendOtpEmail(user.email, code, RESET_CODE_TTL_MINUTES, 'reset-password');
       } catch (err: any) {
         this.logger.error(`Gửi email OTP thất bại tới ${user.email}: ${err?.message}`);
         user.reset_code_sent_at = null;
