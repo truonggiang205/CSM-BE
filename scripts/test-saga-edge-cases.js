@@ -15,6 +15,7 @@
  */
 
 const axios = require('axios');
+const { registerWithOtp } = require('./lib/register-with-otp');
 const dotenv = require('dotenv');
 const path = require('path');
 const mysql = require('mysql2/promise');
@@ -109,7 +110,7 @@ async function runSagaEdgeTests() {
 
     // 2. Tạo 1 user duy nhất
     const userEmail = `saga_user_${timestamp}@csm.vn`;
-    const regRes = await axios.post(`${BASE_URL}/auth/register`, {
+    const regRes = await registerWithOtp(BASE_URL, {
       email: userEmail,
       password: 'Password@123',
       fullName: `User Test Concurrency ${timestamp}`,

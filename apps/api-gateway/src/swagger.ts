@@ -38,11 +38,47 @@ export function setupSwagger(app: INestApplication): void {
     // ==========================================
     // 1. AUTH SERVICE ENDPOINTS
     // ==========================================
+    '/api/v1/auth/register/send-otp': {
+      post: {
+        tags: ['1. Authentication'],
+        summary: 'Gửi mã OTP xác thực email trước khi đăng ký',
+        description:
+          'Gửi mã 6 số (hiệu lực 10 phút) tới email qua SMTP. Gửi lại sau 60 giây (429 nếu sớm hơn), email đã có tài khoản trả 409. Chưa cấu hình SMTP và NODE_ENV khác production thì trả kèm devCode để demo.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['email'],
+                properties: { email: { type: 'string', format: 'email', example: 'customer.moi@csm.vn' } },
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: 'Đã gửi mã',
+            content: {
+              'application/json': {
+                example: {
+                  message: 'Đã gửi mã xác thực tới customer.moi@csm.vn. Mã có hiệu lực trong 10 phút.',
+                  required: true,
+                  resendAfter: 60,
+                },
+              },
+            },
+          },
+          409: { description: 'Email đã được sử dụng' },
+          429: { description: 'Gửi lại quá sớm' },
+        },
+      },
+    },
     '/api/v1/auth/register': {
       post: {
         tags: ['1. Authentication'],
         summary: 'Đăng ký tài khoản khách hàng mới',
-        description: 'Tạo tài khoản khách hàng mới. BẢO MẬT: Mọi yêu cầu đăng ký luôn được gán cứng role CUSTOMER, loại bỏ mọi cố gắng nâng quyền.',
+        description: 'Tạo tài khoản khách hàng mới, kèm mã OTP (field otp) lấy từ /auth/register/send-otp (tắt bằng REGISTER_REQUIRE_EMAIL_OTP=false). BẢO MẬT: Mọi yêu cầu đăng ký luôn được gán cứng role CUSTOMER, loại bỏ mọi cố gắng nâng quyền.',
         requestBody: {
           required: true,
           content: {
@@ -54,6 +90,7 @@ export function setupSwagger(app: INestApplication): void {
                   email: { type: 'string', format: 'email', example: 'customer.moi@csm.vn' },
                   password: { type: 'string', minLength: 6, example: 'MatKhau@123' },
                   fullName: { type: 'string', example: 'Nguyễn Văn A' },
+                  otp: { type: 'string', example: '123456', description: 'Mã OTP 6 số đã gửi tới email' },
                 },
               },
             },

@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsString, MinLength, MaxLength, IsOptional } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsString, MinLength, MaxLength, IsOptional, Matches } from 'class-validator';
 
 export class RegisterDto {
   @IsEmail({}, { message: 'Email không hợp lệ' })
@@ -26,4 +26,10 @@ export class RegisterDto {
   @IsOptional()
   @IsString()
   role?: string;
+
+  /** Mã OTP 6 số gửi tới email (bắt buộc khi REGISTER_REQUIRE_EMAIL_OTP khác "false") */
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'Mã xác thực email gồm 6 chữ số' })
+  otp?: string;
 }

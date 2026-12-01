@@ -1,4 +1,5 @@
 const axios = require('axios');
+const { registerWithOtp } = require('./lib/register-with-otp');
 const dotenv = require('dotenv');
 const path = require('path');
 const mysql = require('mysql2/promise');
@@ -42,7 +43,7 @@ async function run() {
 
   try {
     const custEmail = `cust_voucher_${Date.now()}@csm.vn`;
-    const custReg = await axios.post(`${BASE_URL}/auth/register`, {
+    const custReg = await registerWithOtp(BASE_URL, {
       email: custEmail,
       password: 'Password@123',
       fullName: 'Khách Hàng Test Voucher',
