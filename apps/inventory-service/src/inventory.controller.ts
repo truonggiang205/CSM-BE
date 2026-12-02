@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { requireEnv } from '@csm/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
+import { Repository, DataSource, In } from 'typeorm';
 import { Stock } from './entities/stock.entity';
 import { Branch } from './entities/branch.entity';
 import { StockTransaction, TransactionType } from './entities/stock-transaction.entity';
@@ -44,15 +44,36 @@ export class InventoryController {
     return { status: 'ok', service: 'inventory-service' };
   }
 
+  /** Lịch sử nhập / xuất kho: chỉ nhân sự cửa hàng; quản lý và nhân viên chỉ thấy sổ kho chi nhánh mình. */
+  @Roles('ADMIN', 'BRANCH_MANAGER', 'STAFF')
   @Get('transactions')
-
   async getTransactions(
+    @Headers('x-user-role') role?: string,
+    @Headers('x-branch-id') userBranchId?: string,
     @Query('referenceId') referenceId?: string,
     @Query('stockId') stockId?: string,
   ) {
     const where: any = {};
     if (referenceId) where.reference_id = referenceId;
     if (stockId) where.stock_id = stockId;
+
+    if (role === 'BRANCH_MANAGER' || role === 'STAFF') {
+      if (!userBranchId) {
+        throw new ForbiddenException('Tài khoản chưa được phân công chi nhánh');
+      }
+      const branchStocks = await this.stockRepository.find({
+        where: { branch_id: userBranchId },
+        select: ['id'],
+      });
+      const allowedIds = branchStocks.map((s) => s.id);
+      if (stockId) {
+        if (!allowedIds.includes(stockId)) return [];
+      } else {
+        if (allowedIds.length === 0) return [];
+        where.stock_id = In(allowedIds);
+      }
+    }
+
     return this.stockTxRepository.find({
       where,
       order: { created_at: 'ASC' },

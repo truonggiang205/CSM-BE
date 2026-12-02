@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Body, BadRequestException } from '@nestjs/common';
+import { Controller, Post, Get, Body, BadRequestException, ForbiddenException, Headers } from '@nestjs/common';
 
 /**
  * GHI CHÚ KIẾN TRÚC (C3 Specification):
@@ -36,8 +36,12 @@ export class NotificationController {
     };
   }
 
+  // Danh sách email đăng ký là dữ liệu cá nhân của khách -> chỉ ADMIN được xem (gateway gắn x-user-role từ JWT)
   @Get('newsletter/subscribers')
-  getNewsletterSubscribers() {
+  getNewsletterSubscribers(@Headers('x-user-role') role?: string) {
+    if (role !== 'ADMIN') {
+      throw new ForbiddenException('Chỉ quản trị viên được xem danh sách email đăng ký nhận tin');
+    }
     return {
       total: this.newsletterSubscribers.size,
       emails: Array.from(this.newsletterSubscribers),

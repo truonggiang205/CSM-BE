@@ -34,6 +34,10 @@ export class Product {
   @Column({ type: 'varchar', length: 500, nullable: true })
   curator_note?: string | null;
 
+  /** Thông tin chi tiết cho trang sản phẩm (xuất xứ, thành phần, dinh dưỡng, bảo quản...). */
+  @Column({ type: 'json', nullable: true })
+  details?: Record<string, string> | null;
+
   @ManyToOne(() => Category, (category) => category.products)
   @JoinColumn({ name: 'category_id' })
   category: Category;

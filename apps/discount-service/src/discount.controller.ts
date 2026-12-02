@@ -18,6 +18,18 @@ function assertAdmin(req: any, action: string) {
   }
 }
 
+/**
+ * Định danh khách lấy từ header do API Gateway gắn (đã xác thực token), KHÔNG lấy từ query / body
+ * client tự gửi, để không dò được lịch sử dùng voucher, lượt quay của người khác.
+ * Riêng service nội bộ (x-internal-secret, vd. order-service kiểm tra voucher khi đặt đơn) được truyền userId.
+ */
+function resolveUserId(req: any, clientUserId?: string): string | undefined {
+  const headerUserId = req?.headers?.['x-user-id'];
+  if (headerUserId) return String(headerUserId);
+  const isInternal = req?.headers?.['x-internal-secret'] === getInternalSecret();
+  return isInternal && clientUserId ? String(clientUserId) : undefined;
+}
+
 /** Ghi nhận / hoàn lượt mua chỉ dành cho order-service gọi nội bộ (hoặc ADMIN). */
 function assertInternalOrAdmin(req: any) {
   const isInternal = req?.headers?.['x-internal-secret'] === getInternalSecret();
@@ -48,8 +60,7 @@ export class DiscountController {
       }
       return this.discountService.getAllVouchers();
     }
-    const resolvedUserId = userId || req?.headers?.['x-user-id'];
-    return this.discountService.getPublicVouchers(resolvedUserId);
+    return this.discountService.getPublicVouchers(resolveUserId(req, userId));
   }
 
   @Get(['vouchers/:id/usages', 'discounts/vouchers/:id/usages'])
@@ -62,11 +73,11 @@ export class DiscountController {
   }
 
   @Post(['vouchers/validate', 'discounts/vouchers/validate'])
-  async validateVoucher(@Body() dto: ValidateVoucherDto) {
+  async validateVoucher(@Body() dto: ValidateVoucherDto, @Req() req?: any) {
     return this.discountService.validateVoucher(
       dto.code,
       dto.orderValue,
-      dto.userId,
+      resolveUserId(req, dto.userId),
       dto.shippingFee,
     );
   }
@@ -305,13 +316,11 @@ export class DiscountController {
 
   @Get(['spin-wheel/status', 'discounts/spin-wheel/status'])
   getSpinStatus(@Query('userId') userId?: string, @Req() req?: any) {
-    const resolvedUserId = req?.headers?.['x-user-id'] || userId;
-    return this.discountService.getSpinStatus(resolvedUserId);
+    return this.discountService.getSpinStatus(resolveUserId(req, userId));
   }
 
   @Post(['spin-wheel/spin', 'discounts/spin-wheel/spin'])
   spinWheel(@Body('userId') userId?: string, @Req() req?: any) {
-    const resolvedUserId = req?.headers?.['x-user-id'] || userId;
-    return this.discountService.spinWheel(resolvedUserId);
+    return this.discountService.spinWheel(resolveUserId(req, userId));
   }
 }

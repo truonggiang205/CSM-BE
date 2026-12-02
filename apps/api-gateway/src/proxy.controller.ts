@@ -13,6 +13,7 @@ const SERVICE_MAP: Record<string, string> = {
   branches: process.env.INVENTORY_SERVICE_URL || 'http://localhost:3003',
   inventory: process.env.INVENTORY_SERVICE_URL || 'http://localhost:3003',
   orders: process.env.ORDER_SERVICE_URL || 'http://localhost:3004',
+  settings: process.env.ORDER_SERVICE_URL || 'http://localhost:3004',
   payments: process.env.PAYMENT_SERVICE_URL || 'http://localhost:3005',
   notifications: process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3006',
   uploads: process.env.PRODUCT_SERVICE_URL || 'http://localhost:3002',
@@ -62,7 +63,14 @@ function isPublicEndpoint(method: string, pathUrl: string): boolean {
   }
 
   // 1. Auth public endpoints
-  if (normPath.startsWith('/auth/register') || normPath.startsWith('/auth/login') || normPath.startsWith('/auth/refresh')) {
+  if (
+    normPath.startsWith('/auth/register') ||
+    normPath.startsWith('/auth/login') ||
+    normPath.startsWith('/auth/refresh') ||
+    normPath.startsWith('/auth/logout') ||
+    normPath.startsWith('/auth/forgot-password') ||
+    normPath.startsWith('/auth/reset-password')
+  ) {
     return true;
   }
 
@@ -72,11 +80,17 @@ function isPublicEndpoint(method: string, pathUrl: string): boolean {
       normPath.startsWith('/products') ||
       normPath.startsWith('/categories') ||
       normPath.startsWith('/branches') ||
-      normPath.startsWith('/inventory') ||
+      // Lịch sử nhập xuất kho là dữ liệu nội bộ (kèm mã đơn của khách) -> bắt buộc đăng nhập
+      (normPath.startsWith('/inventory') && !normPath.startsWith('/inventory/transactions')) ||
       normPath.startsWith('/orders/reviews/public')
     ) {
       return true;
     }
+  }
+
+  // 2a. Cấu hình cửa hàng (phí ship, mốc freeship, phương thức thanh toán, liên hệ) cho khách
+  if (m === 'GET' && (normPath === '/settings' || normPath === '/settings/')) {
+    return true;
   }
 
   // 2b. Dữ liệu trang chủ (banner + sản phẩm nổi bật) cho khách
@@ -262,6 +276,9 @@ export class ProxyController {
     delete headers['x-user-email'];
     delete headers['x-user-role'];
     delete headers['x-branch-id'];
+    delete headers['x-internal-secret'];
+    // Đánh dấu request đi qua Gateway để service con tin các header x-user-* bên dưới
+    headers['x-gateway-auth'] = process.env.INTERNAL_SECRET;
 
     const isPublic = isPublicEndpoint(req.method, req.path);
     const authHeader = req.headers.authorization;

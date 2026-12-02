@@ -1,4 +1,5 @@
-import { IsString, IsInt, Min, Max, MinLength, MaxLength, IsOptional, IsBoolean } from 'class-validator';
+import { IsString, IsInt, Min, Max, MinLength, MaxLength, IsOptional, IsBoolean, ValidateNested } from 'class-validator';
+import { ProductDetailsDto } from './product-details.dto';
 import { Type } from 'class-transformer';
 
 export class UpdateProductDto {
@@ -40,4 +41,10 @@ export class UpdateProductDto {
   @IsOptional()
   @IsString()
   curator_note?: string;
+
+  /** Thông tin chi tiết cho trang sản phẩm (xuất xứ, thành phần, dinh dưỡng...). Gửi null để xoá. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ProductDetailsDto)
+  details?: ProductDetailsDto | null;
 }

@@ -18,3 +18,8 @@ export declare function createEnvValidator(
 ): (config: Record<string, any>) => Record<string, any>;
 
 export declare function requireEnv(name: string): string;
+
+export declare const GATEWAY_AUTH_HEADER: string;
+
+/** Middleware Express: chỉ tin header x-user-* khi đến từ API Gateway hoặc service nội bộ */
+export declare function trustGatewayIdentityHeaders(): (req: any, res: any, next: () => void) => void;

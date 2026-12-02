@@ -36,6 +36,14 @@ const seedUsers = [
     branch_id: 'br-01',
   },
   {
+    email: 'staff.q1@csm.vn',
+    full_name: 'Nhân viên Quận 1',
+    phone: '0900000004',
+    password: process.env.SEED_STAFF_PASSWORD || seedPassword,
+    role: UserRole.STAFF,
+    branch_id: 'br-01',
+  },
+  {
     email: 'customer@csm.vn',
     full_name: 'Khách hàng Demo',
     phone: '0900000003',
@@ -77,6 +85,9 @@ async function runSeed() {
       existing.branch_id = (item.branch_id || null) as any;
       existing.full_name = existing.full_name || item.full_name;
       existing.phone = existing.phone || item.phone;
+      // Mở khoá tài khoản demo nếu trước đó bị khoá do nhập sai mật khẩu
+      existing.failed_login_attempts = 0;
+      existing.locked_until = null;
       await userRepo.save(existing);
       console.log(`Updated user: ${item.email} (${item.role})`);
     } else {

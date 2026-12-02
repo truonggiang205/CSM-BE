@@ -31,6 +31,7 @@
 const fs = require('fs');
 const { spawn, execSync } = require('child_process');
 const axios = require('axios');
+const { registerWithOtp } = require('./lib/register-with-otp');
 const dotenv = require('dotenv');
 const path = require('path');
 const mysql = require('mysql2/promise');
@@ -146,7 +147,7 @@ async function runSuite() {
       assertFn: (d) => d.user?.role === 'CUSTOMER' && !!d.accessToken && !!d.refreshToken,
     },
     async () => {
-      return await axios.post(`${BASE_URL}/auth/register`, {
+      return await registerWithOtp(BASE_URL, {
         email: unspecifiedRoleEmail,
         password: 'Password@123',
         fullName: 'Khách Hàng Mặc Định Role',
@@ -164,7 +165,7 @@ async function runSuite() {
       assertFn: (d) => d.user?.role === 'CUSTOMER' && !!d.accessToken,
     },
     async () => {
-      const res = await axios.post(`${BASE_URL}/auth/register`, {
+      const res = await registerWithOtp(BASE_URL, {
         email: testCustomerEmail,
         password: 'Password@123',
         fullName: 'Khách Hàng Thử Role Admin',
@@ -907,7 +908,7 @@ async function runSuite() {
       },
     },
     async () => {
-      const res = await axios.get(`${BASE_URL}/inventory/transactions?referenceId=${order1Id}`);
+      const res = await axios.get(`${BASE_URL}/inventory/transactions?referenceId=${order1Id}`, { headers: { Authorization: `Bearer ${adminAccessToken}` } });
       return {
         status: 200,
         data: {
@@ -1095,7 +1096,7 @@ async function runSuite() {
       },
     },
     async () => {
-      const res = await axios.get(`${BASE_URL}/inventory/transactions?referenceId=${order2Id}`);
+      const res = await axios.get(`${BASE_URL}/inventory/transactions?referenceId=${order2Id}`, { headers: { Authorization: `Bearer ${adminAccessToken}` } });
       return {
         status: 200,
         data: {

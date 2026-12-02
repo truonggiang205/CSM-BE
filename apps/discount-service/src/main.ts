@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
 import * as mysql from 'mysql2/promise';
+import { trustGatewayIdentityHeaders } from '@csm/config';
 
 async function ensureDatabase() {
   const dbUrl = process.env.DISCOUNT_DB_URL;
@@ -28,6 +29,8 @@ async function ensureDatabase() {
 async function bootstrap() {
   await ensureDatabase();
   const app = await NestFactory.create(AppModule);
+  // Chỉ tin header danh tính x-user-* khi request đến từ API Gateway / service nội bộ
+  app.use(trustGatewayIdentityHeaders());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   const PORT = process.env.DISCOUNT_PORT || process.env.PORT || 3007;
   await app.listen(PORT);

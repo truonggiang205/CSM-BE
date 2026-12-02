@@ -122,13 +122,14 @@ npm run seed
 
 > Seed đọc `.env` ở thư mục gốc CSM-BE, vì vậy các `*_DB_URL` phải trỏ tới `localhost:3306` (MySQL của Docker Compose đã mở cổng này ra host). Container `api-gateway` không chứa thư mục `scripts/` và không có `.env`, nên **không** chạy seed bên trong container.
 >
-> **Mật khẩu tài khoản demo:** mỗi vai trò dùng `SEED_ADMIN_PASSWORD` / `SEED_MANAGER_PASSWORD` / `SEED_CUSTOMER_PASSWORD`; nếu thiếu biến nào thì vai trò đó dùng `SEED_PASSWORD` (do `npm run env:init` sinh ngẫu nhiên). `.env.example` đặt sẵn ba biến theo bảng dưới. Đổi mật khẩu xong thì chạy lại `npm run seed`: seed là idempotent, chỉ cập nhật lại mật khẩu, vai trò và chi nhánh của các tài khoản demo.
+> **Mật khẩu tài khoản demo:** mỗi vai trò dùng `SEED_ADMIN_PASSWORD` / `SEED_MANAGER_PASSWORD` / `SEED_STAFF_PASSWORD` / `SEED_CUSTOMER_PASSWORD`; nếu thiếu biến nào thì vai trò đó dùng `SEED_PASSWORD` (do `npm run env:init` sinh ngẫu nhiên). `.env.example` đặt sẵn bốn biến theo bảng dưới. Đổi mật khẩu xong thì chạy lại `npm run seed`: seed là idempotent, chỉ cập nhật lại mật khẩu, vai trò và chi nhánh của các tài khoản demo.
 
 ### Các tài khoản mặc định sau khi seed:
 | Email đăng nhập | Mật khẩu | Vai trò (Role) | Phân công chi nhánh |
 | :--- | :--- | :--- | :--- |
 | `admin@csm.vn` | `Admin@123456` | **ADMIN** | Toàn quyền toàn hệ thống |
 | `manager.q1@csm.vn` | `Manager@123456` | **BRANCH_MANAGER** | Quản lý chi nhánh Quận 1 (`br-01`) |
+| `staff.q1@csm.vn` | `Staff@123456` | **STAFF** | Nhân viên bán hàng chi nhánh Quận 1 (`br-01`) |
 | `customer@csm.vn` | `Customer@123456` | **CUSTOMER** | Khách hàng mua sắm |
 
 ---

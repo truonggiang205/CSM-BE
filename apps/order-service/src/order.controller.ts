@@ -1,6 +1,21 @@
-import { Controller, Get, Post, Patch, Body, Param, Query, HttpException, HttpStatus, UseGuards, Req, Optional } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Body,
+  Param,
+  Query,
+  HttpException,
+  HttpStatus,
+  UseGuards,
+  Req,
+  Optional,
+  OnModuleInit,
+  OnModuleDestroy,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, LessThan, Not } from 'typeorm';
 import { randomUUID } from 'crypto';
 import axios from 'axios';
 import { requireEnv } from '@csm/config';
@@ -8,6 +23,12 @@ import { Order, OrderStatus } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderReview } from './entities/order-review.entity';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import {
+  StoreSettingsService,
+  computeShippingFee,
+  defaultStoreSettings,
+  isPaymentMethodEnabled,
+} from './settings/store-settings.service';
 
 import { CreateOrderDto, UpdateOrderStatusDto } from './dto/create-order.dto';
 import { QueryOrderDto, QueryMyOrderDto } from './dto/query-order.dto';
@@ -18,8 +39,22 @@ const PAYMENT_SERVICE_URL = process.env.PAYMENT_SERVICE_URL || 'http://localhost
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3006';
 const DISCOUNT_SERVICE_URL = process.env.DISCOUNT_SERVICE_URL || 'http://localhost:3007';
 
+/** Số phút tối đa chờ khách thanh toán online trước khi hệ thống tự huỷ đơn và trả hàng đang giữ về kho. */
+export function getPaymentTimeoutMinutes(): number {
+  const v = Number(process.env.ORDER_PAYMENT_TIMEOUT_MINUTES);
+  return Number.isFinite(v) && v > 0 ? v : 15;
+}
+
+function getExpiryCheckIntervalMs(): number {
+  const v = Number(process.env.ORDER_EXPIRY_CHECK_INTERVAL_MS);
+  return Number.isFinite(v) && v >= 5000 ? v : 60_000;
+}
+
 @Controller('orders')
-export class OrderController {
+export class OrderController implements OnModuleInit, OnModuleDestroy {
+  private expiryTimer?: NodeJS.Timeout;
+  private expiryRunning = false;
+
   constructor(
     @InjectRepository(Order)
     private readonly orderRepository: Repository<Order>,
@@ -28,7 +63,75 @@ export class OrderController {
     @Optional()
     @InjectRepository(OrderReview)
     private readonly orderReviewRepository?: Repository<OrderReview>,
+    @Optional()
+    private readonly storeSettings?: StoreSettingsService,
   ) {}
+
+  /** Cấu hình cửa hàng hiện hành (không có service, vd. unit test cũ, thì dùng mặc định). */
+  private async getSettings() {
+    return this.storeSettings ? this.storeSettings.get() : defaultStoreSettings();
+  }
+
+  onModuleInit() {
+    // Không chạy job nền khi chạy unit test (jest đặt NODE_ENV=test)
+    if (process.env.NODE_ENV === 'test' || process.env.ORDER_EXPIRY_JOB === 'off') return;
+    this.expiryTimer = setInterval(() => {
+      this.expireUnpaidOrders().catch((e) =>
+        console.error('[OrderService] Job tự huỷ đơn quá hạn thanh toán lỗi:', e?.message || e),
+      );
+    }, getExpiryCheckIntervalMs());
+    this.expiryTimer.unref?.();
+    console.log('[OrderService] Bật job tự huỷ đơn thanh toán online quá hạn (thời gian chờ lấy từ trang Cài đặt)');
+  }
+
+  onModuleDestroy() {
+    if (this.expiryTimer) clearInterval(this.expiryTimer);
+  }
+
+  /**
+   * SAGA TIMEOUT: tìm các đơn thanh toán online (MoMo / VNPay / thẻ ATM) vẫn PENDING quá hạn
+   * và huỷ chúng qua đúng luồng huỷ đơn thường (release-stock, hoàn voucher, suất Giờ Vàng, combo).
+   * Trả về danh sách mã đơn đã huỷ.
+   */
+  async expireUnpaidOrders(now: Date = new Date()): Promise<string[]> {
+    if (this.expiryRunning) return [];
+    this.expiryRunning = true;
+    try {
+      const timeoutMinutes = this.storeSettings
+        ? (await this.storeSettings.get()).paymentTimeoutMinutes
+        : getPaymentTimeoutMinutes();
+      const cutoff = new Date(now.getTime() - timeoutMinutes * 60_000);
+      const expired = await this.orderRepository.find({
+        where: {
+          status: OrderStatus.PENDING,
+          // Đơn COD được xác nhận ngay khi đặt; chỉ đơn thanh toán online mới nằm ở PENDING chờ cổng thanh toán
+          payment_method: Not('COD'),
+          created_at: LessThan(cutoff),
+        },
+        select: ['id'],
+        take: 100,
+      });
+
+      const internalReq = { headers: { 'x-internal-secret': process.env.INTERNAL_SECRET || '' } };
+      const cancelled: string[] = [];
+      for (const { id } of expired) {
+        try {
+          // Kiểm tra lại ngay trước khi huỷ: đơn có thể vừa được thanh toán (PAID) sau lần quét
+          const fresh = await this.orderRepository.findOne({ where: { id } });
+          if (!fresh || fresh.status !== OrderStatus.PENDING) continue;
+          await this.updateOrderStatus(id, { status: OrderStatus.CANCELLED } as UpdateOrderStatusDto, internalReq);
+          cancelled.push(id);
+          console.log(`[OrderService] Tự huỷ đơn ${id}: quá ${timeoutMinutes} phút chưa thanh toán`);
+        } catch (err: any) {
+          // Đơn có thể vừa được thanh toán / huỷ ở nơi khác -> bỏ qua, lần quét sau sẽ thử lại nếu vẫn PENDING
+          console.warn(`[OrderService] Không tự huỷ được đơn ${id}:`, err?.message || err);
+        }
+      }
+      return cancelled;
+    } finally {
+      this.expiryRunning = false;
+    }
+  }
 
   @Get('health')
   getHealth() {
@@ -45,6 +148,15 @@ export class OrderController {
 
     if ((!items || items.length === 0) && (!combos || combos.length === 0)) {
       throw new HttpException('Đơn hàng phải có ít nhất 1 sản phẩm hoặc combo', HttpStatus.BAD_REQUEST);
+    }
+
+    // --- BƯỚC 0.0: PHƯƠNG THỨC THANH TOÁN PHẢI ĐANG ĐƯỢC BẬT Ở TRANG CÀI ĐẶT ---
+    const settings = await this.getSettings();
+    if (!isPaymentMethodEnabled(paymentMethod, settings)) {
+      throw new HttpException(
+        'Phương thức thanh toán này đang tạm ngưng, vui lòng chọn phương thức khác',
+        HttpStatus.BAD_REQUEST,
+      );
     }
 
     // --- BƯỚC 0.1: XÁC THỰC CHI NHÁNH TỒN TẠI (INVENTORY SERVICE) ---
@@ -307,7 +419,7 @@ export class OrderController {
 
     // --- BƯỚC 1.5: XÁC THỰC VOUCHER TỪ DISCOUNT SERVICE (NẾU CÓ TRUYỀN VOUCHER CODE) ---
     const subtotal = verifiedItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
-    const shippingFee = subtotal >= 150000 ? 0 : 15000;
+    const shippingFee = computeShippingFee(subtotal, settings);
     let discountAmount = 0;
     let appliedVoucherCode: string | null = null;
 
@@ -321,7 +433,7 @@ export class OrderController {
             userId: userId.toString(),
             shippingFee: shippingFee,
           },
-          { timeout: 5000 },
+          { headers: { 'x-internal-secret': process.env.INTERNAL_SECRET || '' }, timeout: 5000 },
         );
         if (discountRes.data && (discountRes.data.valid || discountRes.data.isValid)) {
           discountAmount = Number(discountRes.data.discountAmount) || 0;
@@ -601,15 +713,28 @@ export class OrderController {
             HttpStatus.FORBIDDEN,
           );
         }
-      } else if (userRole === 'BRANCH_MANAGER') {
-        // Quản lý chi nhánh chỉ được thao tác trên đơn hàng thuộc chi nhánh mình phụ trách
-        if (userBranchId && order.branch_id.toString() !== userBranchId.toString()) {
+      } else if (userRole === 'BRANCH_MANAGER' || userRole === 'STAFF') {
+        // Quản lý / nhân viên chỉ được thao tác trên đơn hàng thuộc đúng chi nhánh được phân công.
+        // Tài khoản chưa gán chi nhánh thì không được xử lý đơn nào.
+        if (!userBranchId) {
+          throw new HttpException('Tài khoản chưa được phân công chi nhánh', HttpStatus.FORBIDDEN);
+        }
+        if (order.branch_id.toString() !== userBranchId.toString()) {
           throw new HttpException(
-            'Quản lý chi nhánh chỉ được cập nhật đơn hàng thuộc chi nhánh của mình',
+            userRole === 'STAFF'
+              ? 'Nhân viên chỉ được cập nhật đơn hàng thuộc chi nhánh của mình'
+              : 'Quản lý chi nhánh chỉ được cập nhật đơn hàng thuộc chi nhánh của mình',
             HttpStatus.FORBIDDEN,
           );
         }
-      } else if (userRole !== 'ADMIN' && userRole !== 'STAFF') {
+        // Nhân viên không được huỷ đơn đã thanh toán (phát sinh hoàn tiền) -> cần quản lý hoặc admin
+        if (userRole === 'STAFF' && oldStatus === OrderStatus.PAID && newStatus === OrderStatus.CANCELLED) {
+          throw new HttpException(
+            'Đơn đã thanh toán cần quản lý chi nhánh huỷ và hoàn tiền, nhân viên không được huỷ',
+            HttpStatus.FORBIDDEN,
+          );
+        }
+      } else if (userRole !== 'ADMIN') {
         throw new HttpException('Bạn không có quyền thực hiện thao tác này', HttpStatus.FORBIDDEN);
       }
     }
@@ -887,7 +1012,11 @@ export class OrderController {
 
   @UseGuards(JwtAuthGuard)
   @Get(':id/review')
-  async getOrderReview(@Param('id') id: string) {
+  async getOrderReview(@Param('id') id: string, @Req() req: any) {
+    const order = await this.orderRepository.findOne({ where: { id } });
+    if (!order) throw new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND);
+    // Đánh giá gắn với đơn nên dùng chung quyền xem đơn (khách chỉ xem đơn của mình, nhân viên theo chi nhánh)
+    this.assertCanViewOrder(order, req);
     if (!this.orderReviewRepository) return null;
     return this.orderReviewRepository.findOne({ where: { order_id: id } });
   }
@@ -936,35 +1065,53 @@ export class OrderController {
     return this.orderReviewRepository.save(review);
   }
 
+  /**
+   * Chi tiết đơn cho trang "Đơn hàng của tôi" phía khách: CHỈ chủ đơn xem được, kể cả khi đang
+   * đăng nhập bằng ADMIN / quản lý / nhân viên (họ xem đơn qua khu quản trị: GET /orders/:id).
+   * Trả 404 thay vì 403 để không lộ việc mã đơn đó có tồn tại.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('my/:id')
+  async getMyOrderById(@Param('id') id: string, @Req() req: any) {
+    const userId = req.user?.id || req.user?.sub;
+    if (!userId || userId === 'internal-system') {
+      throw new HttpException('Không xác định được danh tính người dùng', HttpStatus.UNAUTHORIZED);
+    }
+    const found = await this.orderRepository.findOne({ where: { id, user_id: String(userId) }, relations: ['items'] });
+    if (!found) throw new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND);
+    return found;
+  }
+
   @UseGuards(JwtAuthGuard)
   @Get(':id')
   async getOrderById(@Param('id') id: string, @Req() req: any) {
     const found = await this.orderRepository.findOne({ where: { id }, relations: ['items'] });
     if (!found) throw new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND);
-
-    const internalSecret = process.env.INTERNAL_SECRET;
-    const isInternalCall = Boolean(internalSecret && req.headers['x-internal-secret'] === internalSecret);
-
-    if (!isInternalCall) {
-      const user = req.user;
-      const userRole = user?.role;
-      const userId = user?.id || user?.sub;
-      const userBranchId = user?.branch_id;
-
-      if (userRole === 'CUSTOMER') {
-        if (found.user_id !== userId) {
-          throw new HttpException('Bạn không có quyền xem đơn hàng của người khác', HttpStatus.FORBIDDEN);
-        }
-      } else if (userRole === 'BRANCH_MANAGER' || userRole === 'STAFF') {
-        if (userBranchId && found.branch_id.toString() !== userBranchId.toString()) {
-          throw new HttpException('Nhân viên chỉ được xem đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN);
-        }
-      } else if (userRole !== 'ADMIN' && userRole !== 'SYSTEM') {
-        throw new HttpException('Bạn không có quyền xem đơn hàng này', HttpStatus.FORBIDDEN);
-      }
-    }
-
+    this.assertCanViewOrder(found, req);
     return found;
   }
-}
 
+  /** Quyền xem một đơn: khách chỉ đơn của mình, quản lý / nhân viên theo chi nhánh, ADMIN và gọi nội bộ xem tất cả. */
+  private assertCanViewOrder(found: Order, req: any) {
+    const internalSecret = process.env.INTERNAL_SECRET;
+    const isInternalCall = Boolean(internalSecret && req.headers?.['x-internal-secret'] === internalSecret);
+    if (isInternalCall) return;
+
+    const user = req.user;
+    const userRole = user?.role;
+    const userId = user?.id || user?.sub;
+    const userBranchId = user?.branch_id;
+
+    if (userRole === 'CUSTOMER') {
+      if (found.user_id !== userId) {
+        throw new HttpException('Bạn không có quyền xem đơn hàng của người khác', HttpStatus.FORBIDDEN);
+      }
+    } else if (userRole === 'BRANCH_MANAGER' || userRole === 'STAFF') {
+      if (!userBranchId || found.branch_id.toString() !== userBranchId.toString()) {
+        throw new HttpException('Nhân viên chỉ được xem đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN);
+      }
+    } else if (userRole !== 'ADMIN' && userRole !== 'SYSTEM') {
+      throw new HttpException('Bạn không có quyền xem đơn hàng này', HttpStatus.FORBIDDEN);
+    }
+  }
+}
