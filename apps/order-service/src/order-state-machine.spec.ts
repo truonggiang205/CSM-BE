@@ -81,6 +81,55 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
     jest.clearAllMocks();
   });
 
+  describe('0. Đơn thanh toán online đang chờ khách trả tiền', () => {
+    it.each(['ADMIN', 'BRANCH_MANAGER', 'STAFF'])(
+      'PENDING -> CONFIRMED bởi %s với đơn MOMO -> Bị chặn 400, không trừ kho',
+      async (role) => {
+        currentOrder.payment_method = 'MOMO';
+        const mockReq = { user: { id: 'u-01', role, branch_id: 'br-01' }, headers: {} };
+        await expect(
+          orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CONFIRMED }, mockReq),
+        ).rejects.toMatchObject({ status: HttpStatus.BAD_REQUEST });
+        expect(mockedAxios.post).not.toHaveBeenCalled();
+      },
+    );
+
+    it('PENDING -> PAID bởi ADMIN với đơn ZALOPAY -> Bị chặn 400', async () => {
+      currentOrder.payment_method = 'ZALOPAY';
+      const mockReq = { user: { id: 'admin-01', role: 'ADMIN' }, headers: {} };
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.PAID }, mockReq),
+      ).rejects.toMatchObject({ status: HttpStatus.BAD_REQUEST });
+    });
+
+    it('PENDING -> CANCELLED bởi STAFF với đơn MOMO -> Vẫn huỷ được', async () => {
+      currentOrder.payment_method = 'MOMO';
+      const mockReq = { user: { id: 'staff-01', role: 'STAFF', branch_id: 'br-01' }, headers: {} };
+      const updated = await orderController.updateOrderStatus(
+        'order-sm-01',
+        { status: OrderStatus.CANCELLED },
+        mockReq,
+      );
+      expect(updated.status).toBe(OrderStatus.CANCELLED);
+    });
+
+    it('PENDING -> CONFIRMED qua callback nội bộ (cổng thanh toán) với đơn MOMO -> Thành công', async () => {
+      process.env.INTERNAL_SECRET = 'test-internal-secret';
+      currentOrder.payment_method = 'MOMO';
+      const internalReq = { headers: { 'x-internal-secret': 'test-internal-secret' } };
+      const updated = await orderController.updateOrderStatus(
+        'order-sm-01',
+        { status: OrderStatus.CONFIRMED },
+        internalReq,
+      );
+      expect(updated.status).toBe(OrderStatus.CONFIRMED);
+      expect(mockedAxios.post).toHaveBeenCalledWith(
+        expect.stringContaining('/inventory/confirm-deduct'),
+        expect.anything(),
+      );
+    });
+  });
+
   describe('1. Chuyển trạng thái hợp lệ (Valid Transitions)', () => {
     it('PENDING -> CONFIRMED bởi ADMIN -> Thành công và kích hoạt confirm-deduct', async () => {
       const mockReq = { user: { id: 'admin-01', role: 'ADMIN' }, headers: {} };
@@ -247,6 +296,14 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       expect(paid.status).toBe(OrderStatus.PAID);
       const shipped = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.SHIPPED }, staffReq);
       expect(shipped.status).toBe(OrderStatus.SHIPPED);
+    });
+
+    it('STAFF giao thẳng đơn COD CONFIRMED -> SHIPPED khi chưa thu tiền -> Bị chặn 400', async () => {
+      currentOrder.status = OrderStatus.CONFIRMED;
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.SHIPPED }, staffReq),
+      ).rejects.toMatchObject({ status: HttpStatus.BAD_REQUEST });
+      expect(currentOrder.status).toBe(OrderStatus.CONFIRMED);
     });
 
     it('STAFF huỷ đơn PENDING / CONFIRMED (chưa thanh toán) -> Cho phép', async () => {
