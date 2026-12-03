@@ -737,6 +737,20 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       } else if (userRole !== 'ADMIN') {
         throw new HttpException('Bạn không có quyền thực hiện thao tác này', HttpStatus.FORBIDDEN);
       }
+
+      // Đơn thanh toán online đang chờ khách trả tiền: chỉ cổng thanh toán (gọi nội bộ) mới được xác nhận.
+      // Nếu để người dùng xác nhận tay, đơn sẽ bị trừ kho khi chưa có tiền và callback sau đó không lên PAID được.
+      const isOnlinePayment = (order.payment_method || 'COD').toUpperCase() !== 'COD';
+      if (
+        isOnlinePayment &&
+        oldStatus === OrderStatus.PENDING &&
+        (newStatus === OrderStatus.CONFIRMED || newStatus === OrderStatus.PAID)
+      ) {
+        throw new HttpException(
+          'Đơn thanh toán online đang chờ khách thanh toán, hệ thống sẽ tự xác nhận khi nhận được tiền',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
     }
 
     // 2. Kiểm tra bảng chuyển trạng thái hợp lệ
