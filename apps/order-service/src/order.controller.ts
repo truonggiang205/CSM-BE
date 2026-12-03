@@ -496,18 +496,6 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       savedOrder = await this.orderRepository.save(order);
       console.log(`[OrderService] Đã lưu đơn hàng (${initialStatus}) vào Database: ${savedOrder.id}`);
 
-      if (initialStatus === OrderStatus.CONFIRMED) {
-        try {
-          await axios.post(`${INVENTORY_SERVICE_URL}/inventory/confirm-deduct`, {
-            branchId: branchId.toString(),
-            referenceId: savedOrder.id,
-            items: aggregatedInventoryItems,
-          });
-        } catch (confirmErr: any) {
-          console.error('[OrderService] Confirm deduct kho thất bại:', confirmErr?.message);
-        }
-      }
-
       if (appliedVoucherCode) {
         try {
           await axios.post(
@@ -544,7 +532,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
               {
                 branchId: branchId.toString(),
                 referenceId: orderId,
-                items: verifiedItems.map(i => ({ productId: i.productId, quantity: i.quantity })),
+                items: aggregatedInventoryItems,
               },
               { timeout: 5000 },
             );
@@ -575,6 +563,60 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
           throw new HttpException(
             claimErr.response?.data?.message || 'Voucher đã hết lượt sử dụng hoặc timeout trong lúc đặt hàng',
             HttpStatus.BAD_REQUEST,
+          );
+        }
+      }
+
+      // Đơn COD: trừ kho chính thức SAU khi voucher đã claim thành công (hàng vẫn đang reserve nên
+      // các bước rollback phía trên chỉ cần release-stock). Nếu trừ kho lỗi thì phải rollback toàn bộ,
+      // không được để đơn CONFIRMED trong khi kho chưa trừ và hàng bị giữ mãi.
+      if (initialStatus === OrderStatus.CONFIRMED) {
+        try {
+          await axios.post(
+            `${INVENTORY_SERVICE_URL}/inventory/confirm-deduct`,
+            {
+              branchId: branchId.toString(),
+              referenceId: savedOrder.id,
+              items: aggregatedInventoryItems,
+            },
+            { timeout: 5000 },
+          );
+        } catch (confirmErr: any) {
+          console.error('[OrderService] Confirm deduct kho thất bại, rollback đơn COD:', confirmErr?.message);
+          try {
+            await this.orderItemRepository
+              .createQueryBuilder()
+              .delete()
+              .where('order_id = :orderId', { orderId: savedOrder.id })
+              .execute();
+            await this.orderRepository.delete(savedOrder.id);
+          } catch (delErr: any) {
+            console.error('[OrderService] Lỗi khi xoá đơn hàng rollback:', delErr.message);
+          }
+          try {
+            await axios.post(
+              `${INVENTORY_SERVICE_URL}/inventory/release-stock`,
+              { branchId: branchId.toString(), referenceId: orderId, items: aggregatedInventoryItems },
+              { timeout: 5000 },
+            );
+          } catch (relErr: any) {
+            console.error('[CRITICAL] Rollback tồn kho thất bại! Cần can thiệp thủ công.', relErr?.message);
+          }
+          if (appliedVoucherCode) {
+            try {
+              await axios.post(
+                `${DISCOUNT_SERVICE_URL}/discounts/vouchers/release`,
+                { code: appliedVoucherCode, userId: userId.toString(), orderId: savedOrder.id },
+                { headers: { 'x-internal-secret': requireEnv('INTERNAL_SECRET') }, timeout: 5000 },
+              );
+            } catch (relErr: any) {
+              console.error('[OrderService] Lỗi giải phóng voucher trong rollback:', relErr.message);
+            }
+          }
+          await releaseFlashSale();
+          throw new HttpException(
+            'Hệ thống kho đang bận, chưa thể xác nhận đơn. Vui lòng thử đặt lại sau ít phút.',
+            HttpStatus.SERVICE_UNAVAILABLE,
           );
         }
       }
