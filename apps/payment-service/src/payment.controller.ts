@@ -351,8 +351,8 @@ export class PaymentController {
       throw new HttpException('Không thể thanh toán đơn hàng đã bị hủy', HttpStatus.BAD_REQUEST);
     }
 
-    // 4. Kiểm tra tính Idempotent: Nếu đã CONFIRMED hoặc PAID -> trả 200 ngay, không trừ kho lần 2
-    if (order.status === 'PAID' || order.status === 'CONFIRMED') {
+    // 4. Kiểm tra tính Idempotent: Nếu đã PAID (hoặc đã giao) -> trả 200 ngay, không trừ kho lần 2
+    if (order.status === 'PAID' || order.status === 'SHIPPED') {
       console.log(`[PaymentService] Đơn hàng ${orderId} đã ở trạng thái ${order.status}. Trả kết quả idempotent không thay đổi trạng thái.`);
       return {
         idempotent: true,
@@ -361,14 +361,17 @@ export class PaymentController {
       };
     }
 
-    // 5. Nếu đang PENDING: Chuyển PENDING -> CONFIRMED (kích hoạt saga trừ kho) -> PAID
-    if (order.status === 'PENDING') {
-      console.log(`[PaymentService] Chuyển đơn ${orderId} từ PENDING -> CONFIRMED...`);
-      await axios.patch(
-        `${getOrderServiceUrl()}/orders/${orderId}/status`,
-        { status: 'CONFIRMED' },
-        { headers: { 'x-internal-secret': getInternalSecret() } },
-      );
+    // 5. Nếu đang PENDING: Chuyển PENDING -> CONFIRMED (kích hoạt saga trừ kho) -> PAID.
+    //    Nếu đã CONFIRMED (kho đã trừ, ví dụ đơn cũ bị xác nhận tay trước khi khách trả tiền) thì chỉ cần lên PAID.
+    if (order.status === 'PENDING' || order.status === 'CONFIRMED') {
+      if (order.status === 'PENDING') {
+        console.log(`[PaymentService] Chuyển đơn ${orderId} từ PENDING -> CONFIRMED...`);
+        await axios.patch(
+          `${getOrderServiceUrl()}/orders/${orderId}/status`,
+          { status: 'CONFIRMED' },
+          { headers: { 'x-internal-secret': getInternalSecret() } },
+        );
+      }
 
       console.log(`[PaymentService] Chuyển đơn ${orderId} từ CONFIRMED -> PAID...`);
       const paidRes = await axios.patch(
