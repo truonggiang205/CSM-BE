@@ -742,11 +742,19 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     // 2. Kiểm tra bảng chuyển trạng thái hợp lệ
     const VALID_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
       [OrderStatus.PENDING]: [OrderStatus.CONFIRMED, OrderStatus.CANCELLED],
-      [OrderStatus.CONFIRMED]: [OrderStatus.PAID, OrderStatus.SHIPPED, OrderStatus.CANCELLED],
+      // Đơn COD phải ghi nhận đã thu tiền (PAID) rồi mới được giao, không đi thẳng CONFIRMED -> SHIPPED
+      [OrderStatus.CONFIRMED]: [OrderStatus.PAID, OrderStatus.CANCELLED],
       [OrderStatus.PAID]: [OrderStatus.SHIPPED, OrderStatus.CANCELLED],
       [OrderStatus.SHIPPED]: [],
       [OrderStatus.CANCELLED]: [],
     };
+
+    if (oldStatus === OrderStatus.CONFIRMED && newStatus === OrderStatus.SHIPPED) {
+      throw new HttpException(
+        'Đơn COD cần ghi nhận đã thanh toán trước khi giao hàng',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
 
     const allowedNextStatuses = VALID_TRANSITIONS[oldStatus] || [];
     if (!allowedNextStatuses.includes(newStatus)) {
