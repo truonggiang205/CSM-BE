@@ -1057,7 +1057,8 @@ async function runSeed() {
         custToken: cust1Token,
         mgrToken: mgr1Token,
         branchId: 'br-01',
-        paymentMethod: 'MOMO',
+        // Đơn online không thể dừng ở CONFIRMED (cổng thanh toán đẩy thẳng lên PAID) nên dùng COD
+        paymentMethod: 'COD',
         items: [{ productId: getProdId('SKU-MLK-001'), quantity: 3 }],
         targetStatus: 'CONFIRMED',
         daysAgo: 4,
@@ -1205,12 +1206,18 @@ async function runSeed() {
             );
           }
         } else if (scen.targetStatus === 'SHIPPED') {
-          // CONFIRMED -> SHIPPED
-          await axios.patch(
-            `${GATEWAY_URL}/orders/${orderId}/status`,
-            { status: 'CONFIRMED' },
-            { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
-          );
+          // Ghi nhận thanh toán trước rồi mới giao: đơn online trả qua cổng mô phỏng, đơn COD quản lý thu tiền
+          if (scen.paymentMethod === 'MOMO' && paymentUrl) {
+            const urlObj = new URL(paymentUrl);
+            const token = urlObj.searchParams.get('token');
+            await axios.post(`${GATEWAY_URL}/payments/simulate-success`, { orderId, token });
+          } else {
+            await axios.patch(
+              `${GATEWAY_URL}/orders/${orderId}/status`,
+              { status: 'PAID' },
+              { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
+            );
+          }
           await axios.patch(
             `${GATEWAY_URL}/orders/${orderId}/status`,
             { status: 'SHIPPED' },
