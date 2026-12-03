@@ -298,6 +298,14 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       expect(shipped.status).toBe(OrderStatus.SHIPPED);
     });
 
+    it('STAFF giao thẳng đơn COD CONFIRMED -> SHIPPED khi chưa thu tiền -> Bị chặn 400', async () => {
+      currentOrder.status = OrderStatus.CONFIRMED;
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.SHIPPED }, staffReq),
+      ).rejects.toMatchObject({ status: HttpStatus.BAD_REQUEST });
+      expect(currentOrder.status).toBe(OrderStatus.CONFIRMED);
+    });
+
     it('STAFF huỷ đơn PENDING / CONFIRMED (chưa thanh toán) -> Cho phép', async () => {
       const cancelled = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, staffReq);
       expect(cancelled.status).toBe(OrderStatus.CANCELLED);

@@ -13,7 +13,7 @@ Quản lý và nhân viên luôn bị khoá vào chi nhánh `branch_id` ghi tron
 | Xem danh sách và chi tiết đơn | Toàn chuỗi | Chi nhánh mình | Chi nhánh mình | Đơn của mình |
 | Duyệt đơn COD `PENDING → CONFIRMED` (đơn online do cổng thanh toán tự xác nhận) | ✓ | ✓ | ✓ | ✗ |
 | Thu tiền COD `CONFIRMED → PAID` | ✓ | ✓ | ✓ | ✗ |
-| Giao hàng `CONFIRMED/PAID → SHIPPED` | ✓ | ✓ | ✓ | ✗ |
+| Giao hàng `PAID → SHIPPED` (COD phải thu tiền trước) | ✓ | ✓ | ✓ | ✗ |
 | Huỷ đơn chưa thanh toán (`PENDING`, `CONFIRMED`) | ✓ | ✓ | ✓ | Đơn của mình |
 | Huỷ đơn đã thanh toán `PAID → CANCELLED` (hoàn tiền) | ✓ | ✓ | ✗ | ✗ |
 | Xem tồn kho, lịch sử xuất nhập kho | Mọi chi nhánh | Chi nhánh mình | Chi nhánh mình (chỉ xem) | ✗ |

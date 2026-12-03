@@ -108,7 +108,7 @@ flowchart TB
 - **Vấn đề:** Đơn hàng nếu bị chuyển trạng thái tuỳ tiện (ví dụ: từ đã huỷ quay lại đã thanh toán, hoặc khách hàng tự chuyển đơn thành đã giao) sẽ làm sai lệch toàn bộ quy trình kho và tài chính.
 - **Giải pháp:** Định nghĩa bảng chuyển trạng thái hợp lệ bất biến (`VALID_TRANSITIONS`):
   - `PENDING` chỉ được sang `CONFIRMED` hoặc `CANCELLED`.
-  - `CONFIRMED` chỉ được sang `PAID`, `SHIPPED` hoặc `CANCELLED`.
+  - `CONFIRMED` chỉ được sang `PAID` hoặc `CANCELLED` (đơn COD phải ghi nhận đã thu tiền trước khi giao).
   - `PAID` chỉ được sang `SHIPPED` hoặc `CANCELLED`.
   - `SHIPPED` và `CANCELLED` là trạng thái kết thúc (Terminal State), không cho phép chuyển tiếp.
   - Phân quyền theo vai trò: Khách hàng chỉ được phép huỷ đơn của chính mình khi đơn còn ở `PENDING`. Quản lý chi nhánh chỉ được thao tác trên đơn thuộc chi nhánh mình.
