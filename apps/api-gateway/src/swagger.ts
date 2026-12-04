@@ -716,7 +716,7 @@ export function setupSwagger(app: INestApplication): void {
         parameters: [
           { name: 'page', in: 'query', schema: { type: 'number', default: 1 } },
           { name: 'limit', in: 'query', schema: { type: 'number', default: 10 } },
-          { name: 'status', in: 'query', schema: { type: 'string', enum: ['PENDING', 'CONFIRMED', 'PAID', 'SHIPPED', 'CANCELLED'] } },
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['PENDING', 'CONFIRMED', 'PAID', 'DELIVERING', 'SHIPPED', 'CANCELLED'] } },
           { name: 'branchId', in: 'query', schema: { type: 'string' } },
           { name: 'search', in: 'query', schema: { type: 'string' } },
           { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date-time' } },
@@ -751,6 +751,7 @@ export function setupSwagger(app: INestApplication): void {
           { name: 'page', in: 'query', schema: { type: 'number', default: 1 } },
           { name: 'limit', in: 'query', schema: { type: 'number', default: 10 } },
           { name: 'status', in: 'query', schema: { type: 'string' } },
+          { name: 'statuses', in: 'query', description: 'Nhiều trạng thái, cách nhau dấu phẩy (vd. CONFIRMED,PAID)', schema: { type: 'string' } },
         ],
         responses: {
           200: { description: 'Danh sách đơn hàng của người dùng đang đăng nhập' },
@@ -793,7 +794,7 @@ export function setupSwagger(app: INestApplication): void {
                 type: 'object',
                 required: ['status'],
                 properties: {
-                  status: { type: 'string', enum: ['CONFIRMED', 'PAID', 'SHIPPED', 'CANCELLED'], example: 'CONFIRMED' },
+                  status: { type: 'string', enum: ['CONFIRMED', 'PAID', 'DELIVERING', 'SHIPPED', 'CANCELLED'], example: 'CONFIRMED' },
                 },
               },
             },

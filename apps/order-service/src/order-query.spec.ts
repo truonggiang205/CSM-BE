@@ -95,8 +95,11 @@ describe('Order Service Query Tests (CSM-29: GET /orders/my, GET /orders, GET /o
         if (options?.where?.user_id) {
           filtered = filtered.filter((o) => o.user_id === options.where.user_id);
         }
-        if (options?.where?.status) {
-          filtered = filtered.filter((o) => o.status === options.where.status);
+        const statusFilter = options?.where?.status;
+        if (statusFilter) {
+          // Hỗ trợ cả In([...]) của TypeORM (FindOperator có _value là mảng)
+          const allowed = Array.isArray(statusFilter?._value) ? statusFilter._value : [statusFilter];
+          filtered = filtered.filter((o) => allowed.includes(o.status));
         }
         const skip = options?.skip || 0;
         const take = options?.take || 10;
@@ -156,6 +159,20 @@ describe('Order Service Query Tests (CSM-29: GET /orders/my, GET /orders, GET /o
       expect(res.total).toBe(1);
       expect(res.totalPages).toBe(1);
       expect(res.items[0].status).toBe(OrderStatus.CONFIRMED);
+    });
+
+    it('Lọc nhiều trạng thái một lúc qua statuses (vd. tab "Shop đã nhận")', async () => {
+      const mockReq = { user: { id: 'usr-customer-01', role: 'CUSTOMER' }, headers: {} };
+      const res = await orderController.getMyOrders(mockReq, { statuses: 'confirmed, PAID' });
+      expect(res.items.length).toBeGreaterThan(0);
+      expect(res.items.every((o: any) => [OrderStatus.CONFIRMED, OrderStatus.PAID].includes(o.status))).toBe(true);
+    });
+
+    it('statuses toàn giá trị lạ -> 400', async () => {
+      const mockReq = { user: { id: 'usr-customer-01', role: 'CUSTOMER' }, headers: {} };
+      await expect(orderController.getMyOrders(mockReq, { statuses: 'ABC' })).rejects.toMatchObject({
+        status: HttpStatus.BAD_REQUEST,
+      });
     });
   });
 

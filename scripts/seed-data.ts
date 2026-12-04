@@ -1218,6 +1218,28 @@ async function runSeed() {
               { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
             );
           }
+          // Shop chụp ảnh đóng gói, bắt đầu giao, chụp ảnh lúc giao xong rồi mới xác nhận đã giao
+          const uploadProof = async (stage: 'PACKING' | 'DELIVERY', rgb: [number, number, number]) => {
+            const proofPng = generatePngBuffer(120, 90, rgb[0], rgb[1], rgb[2]);
+            const proofForm = new FormData();
+            proofForm.append('stage', stage);
+            proofForm.append('images', new Blob([new Uint8Array(proofPng)], { type: 'image/png' }), `${stage.toLowerCase()}.png`);
+            const proofRes = await fetch(`${GATEWAY_URL}/orders/${orderId}/proof`, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${scen.mgrToken}` },
+              body: proofForm,
+            });
+            if (proofRes.status >= 300) {
+              throw new Error(`Tải ảnh minh chứng ${stage} thất bại (${proofRes.status})`);
+            }
+          };
+          await uploadProof('PACKING', [244, 196, 120]);
+          await axios.patch(
+            `${GATEWAY_URL}/orders/${orderId}/status`,
+            { status: 'DELIVERING' },
+            { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
+          );
+          await uploadProof('DELIVERY', [120, 190, 150]);
           await axios.patch(
             `${GATEWAY_URL}/orders/${orderId}/status`,
             { status: 'SHIPPED' },

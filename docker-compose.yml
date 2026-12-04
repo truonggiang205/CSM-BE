@@ -166,6 +166,10 @@ services:
       DISCOUNT_SERVICE_URL: http://discount-service:${DISCOUNT_PORT:-3007}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
       ORDER_PAYMENT_TIMEOUT_MINUTES: ${ORDER_PAYMENT_TIMEOUT_MINUTES:-15}
+      # Ảnh minh chứng đóng gói / giao hàng lưu chung volume để api-gateway phục vụ trực tiếp
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - product_uploads:/app/uploads
     ports:
       - "${ORDER_PORT:-3004}:${ORDER_PORT:-3004}"
     depends_on:
