@@ -639,13 +639,13 @@ export class DiscountService implements OnModuleInit {
     const value = Number(v.discount_value);
     const minOrder = Number(v.min_order_value || 0);
     if (minOrder !== 0 && minOrder < 1000) {
-      throw new BadRequestException('Đơn tối thiểu phải bằng 0đ (không yêu cầu) hoặc từ 1.000đ trở lên.');
+      throw new BadRequestException('Đơn tối thiểu phải bằng 0đ hoặc từ 1.000đ trở lên.');
     }
     if (v.discount_type === DiscountType.FIXED_AMOUNT) {
       if (value < 1000) {
         throw new BadRequestException('Mức giảm tiền mặt phải từ 1.000đ trở lên.');
       }
-      if (value > minOrder) {
+      if (minOrder > 0 && value > minOrder) {
         throw new BadRequestException(
           `Mức giảm (${fmt(value)}) không được lớn hơn đơn tối thiểu (${fmt(minOrder)}).`,
         );
