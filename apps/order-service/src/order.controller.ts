@@ -15,7 +15,7 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, LessThan, Not } from 'typeorm';
+import { Repository, LessThan, Not, In } from 'typeorm';
 import { randomUUID } from 'crypto';
 import axios from 'axios';
 import { requireEnv } from '@csm/config';
@@ -973,6 +973,16 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     const where: any = { user_id: userId.toString() };
     if (query.status) {
       where.status = query.status;
+    } else if (query.statuses) {
+      const valid = Object.values(OrderStatus) as string[];
+      const list = query.statuses
+        .split(',')
+        .map((x) => x.trim().toUpperCase())
+        .filter((x) => valid.includes(x));
+      if (list.length === 0) {
+        throw new HttpException('Trạng thái đơn hàng không hợp lệ', HttpStatus.BAD_REQUEST);
+      }
+      where.status = In(list);
     }
 
     const [items, total] = await this.orderRepository.findAndCount({

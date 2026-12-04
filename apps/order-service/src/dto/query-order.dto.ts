@@ -7,6 +7,11 @@ export class QueryMyOrderDto {
   @IsEnum(OrderStatus, { message: 'Trạng thái đơn hàng không hợp lệ' })
   status?: OrderStatus;
 
+  /** Lọc nhiều trạng thái một lúc, cách nhau dấu phẩy (vd. CONFIRMED,PAID cho tab "Shop đã nhận") */
+  @IsOptional()
+  @IsString()
+  statuses?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'page phải là số nguyên' })
