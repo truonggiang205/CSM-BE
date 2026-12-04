@@ -481,6 +481,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
         total_amount: totalAmount,
         payment_method: paymentMethod || 'COD',
         status: initialStatus,
+        confirmed_at: initialStatus === OrderStatus.CONFIRMED ? new Date() : null,
       });
 
       order.items = verifiedItems.map(item => this.orderItemRepository.create({
@@ -770,7 +771,11 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
           );
         }
         // Nhân viên không được huỷ đơn đã thanh toán (phát sinh hoàn tiền) -> cần quản lý hoặc admin
-        if (userRole === 'STAFF' && oldStatus === OrderStatus.PAID && newStatus === OrderStatus.CANCELLED) {
+        if (
+          userRole === 'STAFF' &&
+          (oldStatus === OrderStatus.PAID || oldStatus === OrderStatus.DELIVERING) &&
+          newStatus === OrderStatus.CANCELLED
+        ) {
           throw new HttpException(
             'Đơn đã thanh toán cần quản lý chi nhánh huỷ và hoàn tiền, nhân viên không được huỷ',
             HttpStatus.FORBIDDEN,
@@ -800,7 +805,9 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       [OrderStatus.PENDING]: [OrderStatus.CONFIRMED, OrderStatus.CANCELLED],
       // Đơn COD phải ghi nhận đã thu tiền (PAID) rồi mới được giao, không đi thẳng CONFIRMED -> SHIPPED
       [OrderStatus.CONFIRMED]: [OrderStatus.PAID, OrderStatus.CANCELLED],
-      [OrderStatus.PAID]: [OrderStatus.SHIPPED, OrderStatus.CANCELLED],
+      // Shop bắt đầu giao (DELIVERING) rồi mới xác nhận đã giao tới khách (SHIPPED)
+      [OrderStatus.PAID]: [OrderStatus.DELIVERING, OrderStatus.CANCELLED],
+      [OrderStatus.DELIVERING]: [OrderStatus.SHIPPED, OrderStatus.CANCELLED],
       [OrderStatus.SHIPPED]: [],
       [OrderStatus.CANCELLED]: [],
     };
@@ -808,6 +815,13 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     if (oldStatus === OrderStatus.CONFIRMED && newStatus === OrderStatus.SHIPPED) {
       throw new HttpException(
         'Đơn COD cần ghi nhận đã thanh toán trước khi giao hàng',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    if (oldStatus === OrderStatus.PAID && newStatus === OrderStatus.SHIPPED) {
+      throw new HttpException(
+        'Cần chuyển đơn sang "Đang giao" trước khi xác nhận đã giao',
         HttpStatus.BAD_REQUEST,
       );
     }
@@ -869,9 +883,11 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    // Huỷ đơn đã trừ kho chính thức (CONFIRMED / PAID, vd. đơn COD) -> hoàn hàng về kho
+    // Huỷ đơn đã trừ kho chính thức (CONFIRMED / PAID / DELIVERING, vd. đơn COD) -> hoàn hàng về kho
     if (
-      (oldStatus === OrderStatus.CONFIRMED || oldStatus === OrderStatus.PAID) &&
+      (oldStatus === OrderStatus.CONFIRMED ||
+        oldStatus === OrderStatus.PAID ||
+        oldStatus === OrderStatus.DELIVERING) &&
       newStatus === OrderStatus.CANCELLED
     ) {
       try {
@@ -927,6 +943,18 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     }
 
     order.status = newStatus;
+    const now = new Date();
+    const timestampField: Partial<Record<OrderStatus, keyof Order>> = {
+      [OrderStatus.CONFIRMED]: 'confirmed_at',
+      [OrderStatus.PAID]: 'paid_at',
+      [OrderStatus.DELIVERING]: 'delivering_at',
+      [OrderStatus.SHIPPED]: 'shipped_at',
+      [OrderStatus.CANCELLED]: 'cancelled_at',
+    };
+    const field = timestampField[newStatus];
+    if (field) {
+      (order as any)[field] = now;
+    }
     return await this.orderRepository.save(order);
   }
 
@@ -1103,7 +1131,11 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     if (order.user_id !== String(userId)) {
       throw new HttpException('Bạn không có quyền đánh giá đơn hàng này', HttpStatus.FORBIDDEN);
     }
-    if (order.status !== OrderStatus.SHIPPED && order.status !== OrderStatus.PAID) {
+    if (
+      order.status !== OrderStatus.SHIPPED &&
+      order.status !== OrderStatus.PAID &&
+      order.status !== OrderStatus.DELIVERING
+    ) {
       throw new HttpException('Chỉ có thể đánh giá đơn hàng đã thanh toán hoặc đã giao', HttpStatus.BAD_REQUEST);
     }
     const existing = await this.orderReviewRepository.findOne({ where: { order_id: id } });

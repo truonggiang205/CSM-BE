@@ -1218,6 +1218,12 @@ async function runSeed() {
               { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
             );
           }
+          // Shop bắt đầu giao rồi mới xác nhận đã giao tới khách
+          await axios.patch(
+            `${GATEWAY_URL}/orders/${orderId}/status`,
+            { status: 'DELIVERING' },
+            { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
+          );
           await axios.patch(
             `${GATEWAY_URL}/orders/${orderId}/status`,
             { status: 'SHIPPED' },

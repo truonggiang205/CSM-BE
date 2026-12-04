@@ -352,7 +352,7 @@ export class PaymentController {
     }
 
     // 4. Kiểm tra tính Idempotent: Nếu đã PAID (hoặc đã giao) -> trả 200 ngay, không trừ kho lần 2
-    if (order.status === 'PAID' || order.status === 'SHIPPED') {
+    if (order.status === 'PAID' || order.status === 'DELIVERING' || order.status === 'SHIPPED') {
       console.log(`[PaymentService] Đơn hàng ${orderId} đã ở trạng thái ${order.status}. Trả kết quả idempotent không thay đổi trạng thái.`);
       return {
         idempotent: true,

@@ -5,6 +5,7 @@ export enum OrderStatus {
   PENDING = 'PENDING',
   CONFIRMED = 'CONFIRMED',
   PAID = 'PAID',
+  DELIVERING = 'DELIVERING',
   SHIPPED = 'SHIPPED',
   CANCELLED = 'CANCELLED',
 }
@@ -50,4 +51,20 @@ export class Order {
 
   @Column({ type: 'varchar', length: 50, nullable: true })
   voucher_code?: string | null;
+
+  // Mốc thời gian từng bước, để khách xem tiến trình đơn (null = chưa tới bước đó)
+  @Column({ type: 'datetime', nullable: true })
+  confirmed_at?: Date | null;
+
+  @Column({ type: 'datetime', nullable: true })
+  paid_at?: Date | null;
+
+  @Column({ type: 'datetime', nullable: true })
+  delivering_at?: Date | null;
+
+  @Column({ type: 'datetime', nullable: true })
+  shipped_at?: Date | null;
+
+  @Column({ type: 'datetime', nullable: true })
+  cancelled_at?: Date | null;
 }
