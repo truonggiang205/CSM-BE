@@ -28,6 +28,9 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       status: OrderStatus.PENDING,
       created_at: new Date(),
       updated_at: new Date(),
+      // Mặc định đã có ảnh minh chứng để test luồng chuyển trạng thái; test riêng bên dưới bỏ ảnh đi
+      packing_proof_urls: ['/uploads/proof-pack.jpg'],
+      delivery_proof_urls: ['/uploads/proof-done.jpg'],
       items: [
         {
           id: 'item-01',
@@ -192,6 +195,26 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
 
       expect(updated.status).toBe(OrderStatus.SHIPPED);
       expect(updated.shipped_at).toBeInstanceOf(Date);
+    });
+
+    it('PAID -> DELIVERING khi chưa có ảnh đóng gói -> Bị chặn 400', async () => {
+      currentOrder.status = OrderStatus.PAID;
+      currentOrder.packing_proof_urls = null;
+      const mockReq = { user: { id: 'admin-01', role: 'ADMIN' }, headers: {} };
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.DELIVERING }, mockReq),
+      ).rejects.toThrow('ảnh minh chứng đóng gói');
+      expect(currentOrder.status).toBe(OrderStatus.PAID);
+    });
+
+    it('DELIVERING -> SHIPPED khi chưa có ảnh giao hàng -> Bị chặn 400', async () => {
+      currentOrder.status = OrderStatus.DELIVERING;
+      currentOrder.delivery_proof_urls = [];
+      const mockReq = { user: { id: 'admin-01', role: 'ADMIN' }, headers: {} };
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.SHIPPED }, mockReq),
+      ).rejects.toThrow('ảnh minh chứng đã giao hàng');
+      expect(currentOrder.status).toBe(OrderStatus.DELIVERING);
     });
 
     it('PAID -> SHIPPED khi chưa chuyển "Đang giao" -> Bị chặn 400', async () => {

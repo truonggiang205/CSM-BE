@@ -67,4 +67,11 @@ export class Order {
 
   @Column({ type: 'datetime', nullable: true })
   cancelled_at?: Date | null;
+
+  // Ảnh minh chứng (đường dẫn /uploads/proof-*): đóng gói đủ hàng trước khi giao, và lúc giao xong
+  @Column({ type: 'json', nullable: true })
+  packing_proof_urls?: string[] | null;
+
+  @Column({ type: 'json', nullable: true })
+  delivery_proof_urls?: string[] | null;
 }

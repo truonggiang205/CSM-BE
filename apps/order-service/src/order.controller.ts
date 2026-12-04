@@ -9,11 +9,15 @@ import {
   HttpException,
   HttpStatus,
   UseGuards,
+  UseFilters,
+  UseInterceptors,
+  UploadedFiles,
   Req,
   Optional,
   OnModuleInit,
   OnModuleDestroy,
 } from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan, Not, In } from 'typeorm';
 import { randomUUID } from 'crypto';
@@ -23,6 +27,8 @@ import { Order, OrderStatus } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderReview } from './entities/order-review.entity';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { MulterExceptionFilter } from './filters/multer-exception.filter';
+import { MAX_PROOF_FILES, MAX_PROOF_SIZE, saveProofImages } from './utils/proof-storage';
 import {
   StoreSettingsService,
   computeShippingFee,
@@ -826,6 +832,19 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    // Bắt buộc ảnh minh chứng: đóng gói đủ hàng trước khi giao, và ảnh lúc giao xong
+    if (!isInternalCall) {
+      if (newStatus === OrderStatus.DELIVERING && !(order.packing_proof_urls || []).length) {
+        throw new HttpException(
+          'Cần tải ảnh minh chứng đóng gói đủ hàng trước khi bắt đầu giao',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      if (newStatus === OrderStatus.SHIPPED && !(order.delivery_proof_urls || []).length) {
+        throw new HttpException('Cần tải ảnh minh chứng đã giao hàng trước khi xác nhận đã giao', HttpStatus.BAD_REQUEST);
+      }
+    }
+
     const allowedNextStatuses = VALID_TRANSITIONS[oldStatus] || [];
     if (!allowedNextStatuses.includes(newStatus)) {
       throw new HttpException(
@@ -1110,6 +1129,53 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       order: { created_at: 'DESC' },
       take: 6,
     });
+  }
+
+  // --- ẢNH MINH CHỨNG ĐÓNG GÓI / GIAO HÀNG ---
+  // stage=PACKING: đơn đang "Đã thanh toán", chụp hàng đã đóng gói đủ trước khi bắt đầu giao.
+  // stage=DELIVERY: đơn đang "Đang giao", chụp lúc giao xong cho khách.
+  // Mỗi lần tải lên sẽ thay toàn bộ ảnh của bước đó (tối đa 3 ảnh, mỗi ảnh ≤ 2MB).
+  @UseGuards(JwtAuthGuard)
+  @Post(':id/proof')
+  @UseFilters(MulterExceptionFilter)
+  @UseInterceptors(FilesInterceptor('images', MAX_PROOF_FILES, { limits: { fileSize: MAX_PROOF_SIZE } }))
+  async uploadDeliveryProof(
+    @Param('id') id: string,
+    @Body('stage') stage: string,
+    @UploadedFiles() files: Express.Multer.File[],
+    @Req() req: any,
+  ) {
+    const order = await this.orderRepository.findOne({ where: { id }, relations: ['items'] });
+    if (!order) {
+      throw new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND);
+    }
+
+    const role = req.user?.role;
+    const userBranchId = req.user?.branch_id;
+    if (role === 'BRANCH_MANAGER' || role === 'STAFF') {
+      if (!userBranchId || order.branch_id.toString() !== userBranchId.toString()) {
+        throw new HttpException('Chỉ được cập nhật đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN);
+      }
+    } else if (role !== 'ADMIN') {
+      throw new HttpException('Bạn không có quyền tải ảnh minh chứng', HttpStatus.FORBIDDEN);
+    }
+
+    const normalizedStage = (stage || '').toUpperCase();
+    if (normalizedStage === 'PACKING') {
+      if (order.status !== OrderStatus.PAID) {
+        throw new HttpException('Chỉ tải ảnh đóng gói khi đơn đã thanh toán và chưa giao', HttpStatus.BAD_REQUEST);
+      }
+      order.packing_proof_urls = await saveProofImages(files);
+    } else if (normalizedStage === 'DELIVERY') {
+      if (order.status !== OrderStatus.DELIVERING) {
+        throw new HttpException('Chỉ tải ảnh giao hàng khi đơn đang giao', HttpStatus.BAD_REQUEST);
+      }
+      order.delivery_proof_urls = await saveProofImages(files);
+    } else {
+      throw new HttpException('stage phải là PACKING hoặc DELIVERY', HttpStatus.BAD_REQUEST);
+    }
+
+    return this.orderRepository.save(order);
   }
 
   @UseGuards(JwtAuthGuard)

@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { createEnvValidator } from '@csm/config';
 import { OrderController } from './order.controller';
+import { ProofFileController } from './proof-file.controller';
 import { Order } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderReview } from './entities/order-review.entity';
@@ -49,7 +50,7 @@ import { StoreSettingsController } from './settings/store-settings.controller';
       inject: [ConfigService],
     }),
   ],
-  controllers: [OrderController, StoreSettingsController],
+  controllers: [OrderController, StoreSettingsController, ProofFileController],
   providers: [StoreSettingsService],
 })
 export class AppModule {}
