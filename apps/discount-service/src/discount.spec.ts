@@ -278,6 +278,57 @@ describe('DiscountService & DiscountController Unit Tests', () => {
       stockOf['p-nuoc'] = [{ branch_id: 'br-02', available: 3 }];
       await expect(service.createCombo(combo)).resolves.toBeDefined();
     });
+
+    it('Các món nằm ở những chi nhánh khác nhau, không chi nhánh nào ghép đủ 1 suất -> bị chặn (FE#90)', async () => {
+      stockOf['p-com'] = [
+        { branch_id: 'br-01', available: 10 },
+        { branch_id: 'br-02', available: 0 },
+      ];
+      stockOf['p-nuoc'] = [
+        { branch_id: 'br-01', available: 0 },
+        { branch_id: 'br-02', available: 10 },
+      ];
+      await expect(service.createCombo(combo)).rejects.toThrow('Không có chi nhánh nào còn đủ tất cả món');
+    });
+
+    it('Số suất vượt tổng số combo các chi nhánh ghép được -> bị chặn; bằng thì tạo được (FE#90)', async () => {
+      // CN1: 10 cơm / 2 = 5 suất; CN2: 2 cơm / 2 = 1 suất; CN3: hết cơm = 0 suất -> tổng 6
+      stockOf['p-com'] = [
+        { branch_id: 'br-01', available: 10 },
+        { branch_id: 'br-02', available: 2 },
+        { branch_id: 'br-03', available: 0 },
+      ];
+      stockOf['p-nuoc'] = [
+        { branch_id: 'br-01', available: 20 },
+        { branch_id: 'br-02', available: 20 },
+        { branch_id: 'br-03', available: 20 },
+      ];
+      await expect(service.createCombo({ ...combo, max_quantity: 7 })).rejects.toThrow(
+        'Số suất còn mở bán (7) vượt quá số combo các chi nhánh ghép được từ tồn kho (6)',
+      );
+      await expect(service.createCombo({ ...combo, max_quantity: 6 })).resolves.toBeDefined();
+      await expect(service.createCombo({ ...combo, max_quantity: null as any })).resolves.toBeDefined();
+    });
+
+    it('Sửa combo chỉ tăng số suất: tính cả số đã bán, vượt số combo ghép được -> bị chặn (FE#90)', async () => {
+      stockOf['p-com'] = [{ branch_id: 'br-01', available: 6 }];
+      stockOf['p-nuoc'] = [{ branch_id: 'br-01', available: 10 }];
+      const existing = {
+        id: 'c-1',
+        name: 'Combo Ăn Trưa',
+        combo_price: 30000,
+        original_price: 60000,
+        max_quantity: 5,
+        sold_count: 4,
+        items: combo.items,
+      };
+      const comboRepo = (service as any).comboRepo;
+      comboRepo.findOne.mockResolvedValue({ ...existing });
+      // còn mở bán 8 − 4 = 4 > 3 suất ghép được (6 cơm / 2)
+      await expect(service.updateCombo('c-1', { max_quantity: 8 })).rejects.toThrow('Số suất còn mở bán (4)');
+      comboRepo.findOne.mockResolvedValue({ ...existing });
+      await expect(service.updateCombo('c-1', { max_quantity: 7 })).resolves.toBeDefined();
+    });
   });
 
   describe('1. Logic tính toán và Validate Voucher (validateVoucher)', () => {

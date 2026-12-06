@@ -1652,37 +1652,47 @@ export class DiscountService implements OnModuleInit {
     }
   }
 
-  /** Số lượng lớn nhất còn bán được tại MỘT chi nhánh (null nếu không gọi được Inventory). */
-  private async fetchBestBranchStock(productId: string): Promise<number | null> {
+  /** Tồn kho còn bán được của sản phẩm theo từng chi nhánh (null nếu không gọi được Inventory). */
+  private async fetchBranchStock(productId: string): Promise<Map<string, number> | null> {
     try {
       const baseUrl = process.env.INVENTORY_SERVICE_URL || 'http://localhost:3003';
       const res = await axios.get(`${baseUrl}/inventory/product/${encodeURIComponent(productId)}`, {
         timeout: 3000,
       });
       const rows: any[] = Array.isArray(res.data) ? res.data : [];
-      return rows.reduce((best, r) => {
+      const map = new Map<string, number>();
+      for (const r of rows) {
+        if (!r?.branch_id) continue;
         const available =
           r?.available !== undefined
             ? Number(r.available)
             : Number(r?.quantity || 0) - Number(r?.reserved_quantity || 0);
-        return Math.max(best, Number.isFinite(available) ? available : 0);
-      }, 0);
+        map.set(String(r.branch_id), Math.max(0, Number.isFinite(available) ? available : 0));
+      }
+      return map;
     } catch {
       return null;
     }
   }
 
   /**
-   * Một đơn combo chỉ lấy hàng ở một chi nhánh, nên mỗi món phải có ít nhất một chi nhánh
-   * còn đủ số lượng cho 1 suất combo. Không gọi được Inventory thì bỏ qua (không chặn admin),
-   * lúc khách đặt hàng inventory-service vẫn giữ hàng chặt chẽ.
+   * Kiểm tra tồn kho cho combo (issue FE #90).
+   * Một đơn combo chỉ lấy hàng ở MỘT chi nhánh, nên số combo chi nhánh đó ghép được
+   * = min(tồn món / số lượng món trong combo). Số suất toàn chuỗi là trần khuyến mãi,
+   * phần còn mở bán (max_quantity − sold_count) không được vượt tổng số combo các chi nhánh ghép được.
+   * Không gọi được Inventory thì bỏ qua (không chặn admin), lúc khách đặt hàng inventory-service vẫn giữ hàng chặt chẽ.
    */
-  private async assertComboItemsInStock(items: { product_id: string; product_name?: string; quantity: number }[]) {
-    const results = await Promise.all(items.map((i) => this.fetchBestBranchStock(i.product_id)));
+  private async assertComboItemsInStock(
+    items: { product_id: string; product_name?: string | null; quantity: number }[],
+    maxQuantity?: number | null,
+    soldCount = 0,
+  ) {
+    const stocks = await Promise.all(items.map((i) => this.fetchBranchStock(i.product_id)));
+    if (stocks.some((s) => s === null)) return;
+
     items.forEach((item, idx) => {
-      const best = results[idx];
-      if (best === null) return;
       const label = item.product_name || item.product_id;
+      const best = Math.max(0, ...Array.from(stocks[idx]!.values()));
       if (best <= 0) {
         throw new BadRequestException(`Sản phẩm "${label}" đã hết hàng ở tất cả chi nhánh, không thể thêm vào combo`);
       }
@@ -1692,6 +1702,30 @@ export class DiscountService implements OnModuleInit {
         );
       }
     });
+
+    const branchIds = new Set<string>();
+    stocks.forEach((s) => s!.forEach((_, bid) => branchIds.add(bid)));
+    let totalCapacity = 0;
+    branchIds.forEach((bid) => {
+      const perBranch = Math.min(
+        ...items.map((item, idx) => Math.floor((stocks[idx]!.get(bid) ?? 0) / Math.max(1, Number(item.quantity) || 1))),
+      );
+      totalCapacity += Math.max(0, perBranch);
+    });
+
+    if (totalCapacity <= 0) {
+      throw new BadRequestException(
+        'Không có chi nhánh nào còn đủ tất cả món để ghép 1 suất combo (các món đang nằm ở những chi nhánh khác nhau)',
+      );
+    }
+    if (maxQuantity !== null && maxQuantity !== undefined) {
+      const remaining = Number(maxQuantity) - Number(soldCount || 0);
+      if (remaining > totalCapacity) {
+        throw new BadRequestException(
+          `Số suất còn mở bán (${remaining}) vượt quá số combo các chi nhánh ghép được từ tồn kho (${totalCapacity})`,
+        );
+      }
+    }
   }
 
   async createCombo(dto: CreateComboDto): Promise<Combo> {
@@ -1728,7 +1762,7 @@ export class DiscountService implements OnModuleInit {
       throw new BadRequestException('Giá bán Combo không được lớn hơn tổng giá gốc');
     }
 
-    await this.assertComboItemsInStock(dto.items);
+    await this.assertComboItemsInStock(dto.items, dto.max_quantity ?? null, 0);
 
     const combo = this.comboRepo.create({
       name: dto.name.trim(),
@@ -1770,6 +1804,7 @@ export class DiscountService implements OnModuleInit {
     if (combo.start_date && combo.end_date && combo.end_date <= combo.start_date) {
       throw new BadRequestException('Ngày kết thúc phải sau ngày bắt đầu');
     }
+    const prevMax = combo.max_quantity;
     if (dto.max_quantity !== undefined) combo.max_quantity = dto.max_quantity ?? null;
     if (dto.is_active !== undefined) combo.is_active = dto.is_active;
 
@@ -1790,7 +1825,7 @@ export class DiscountService implements OnModuleInit {
       if (nextOriginal > 0 && nextComboPrice > nextOriginal) {
         throw new BadRequestException('Giá bán Combo không được lớn hơn tổng giá gốc');
       }
-      await this.assertComboItemsInStock(dto.items);
+      await this.assertComboItemsInStock(dto.items, combo.max_quantity, Number(combo.sold_count || 0));
 
       await this.comboItemRepo.delete({ combo_id: combo.id });
       combo.items = dto.items.map((item) =>
@@ -1811,8 +1846,18 @@ export class DiscountService implements OnModuleInit {
         dto.original_price !== undefined && dto.original_price > 0
           ? Number(dto.original_price)
           : calculatedOriginal;
-    } else if (dto.original_price !== undefined) {
-      combo.original_price = Number(dto.original_price);
+    } else {
+      // Chỉ tăng số suất (không đổi món): vẫn phải nằm trong số combo các chi nhánh ghép được
+      const raised =
+        combo.max_quantity !== null &&
+        combo.max_quantity !== undefined &&
+        (prevMax === null || prevMax === undefined || Number(combo.max_quantity) > Number(prevMax));
+      if (raised && (combo.items || []).length > 0) {
+        await this.assertComboItemsInStock(combo.items, combo.max_quantity, Number(combo.sold_count || 0));
+      }
+      if (dto.original_price !== undefined) {
+        combo.original_price = Number(dto.original_price);
+      }
     }
 
     if (dto.combo_price !== undefined) {
