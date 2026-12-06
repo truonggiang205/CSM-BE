@@ -219,6 +219,26 @@ describe('DiscountService & DiscountController Unit Tests', () => {
     });
   });
 
+  describe('3f. Combo hết suất vẫn hiển thị cho khách (FE#94)', () => {
+    it('getPublicCombos trả cả combo hết suất (is_sold_out = true, xếp cuối), bỏ combo hết hạn', async () => {
+      const comboRepo = (service as any).comboRepo;
+      const item = [{ product_id: 'sku-1', product_name: 'Bánh mì', quantity: 1 }];
+      const past = new Date(Date.now() - 86_400_000);
+      comboRepo.find.mockResolvedValue([
+        { id: 'c-sold', name: 'Hết suất', max_quantity: 5, sold_count: 5, items: item },
+        { id: 'c-open', name: 'Còn suất', max_quantity: 5, sold_count: 2, items: item },
+        { id: 'c-unlimited', name: 'Không giới hạn', max_quantity: null, sold_count: 9, items: item },
+        { id: 'c-expired', name: 'Hết hạn', end_date: past, max_quantity: 5, sold_count: 0, items: item },
+      ]);
+
+      const list = await service.getPublicCombos();
+      expect(list.map((c) => c.id)).toEqual(['c-open', 'c-unlimited', 'c-sold']);
+      expect(list.find((c) => c.id === 'c-sold')).toMatchObject({ is_sold_out: true, remaining_quantity: 0 });
+      expect(list.find((c) => c.id === 'c-open')).toMatchObject({ is_sold_out: false, remaining_quantity: 3 });
+      expect(list.find((c) => c.id === 'c-unlimited')).toMatchObject({ is_sold_out: false, remaining_quantity: null });
+    });
+  });
+
   describe('3e. Kiểm tra tồn kho khi tạo combo (FE#30, FE#31)', () => {
     const combo = {
       name: 'Combo Ăn Trưa',

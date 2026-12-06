@@ -1555,7 +1555,12 @@ export class DiscountService implements OnModuleInit {
     return combos;
   }
 
-  async getPublicCombos(): Promise<Combo[]> {
+  /**
+   * Combo đang trong thời gian chạy cho khách. Combo đã hết suất VẪN được trả về (gắn is_sold_out = true,
+   * xếp cuối) để storefront hiện nhãn "Đã hết suất" thay vì lặng lẽ biến mất (FE #94).
+   * Việc chặn mua vẫn do claimComboPurchases đảm nhận.
+   */
+  async getPublicCombos(): Promise<Array<Combo & { is_sold_out: boolean; remaining_quantity: number | null }>> {
     const now = new Date();
     let combos = await this.comboRepo.find({
       where: { is_active: true },
@@ -1571,18 +1576,25 @@ export class DiscountService implements OnModuleInit {
       });
     }
 
-    return combos.filter((combo) => {
+    const running = combos.filter((combo) => {
       if (combo.start_date && new Date(combo.start_date) > now) return false;
       if (combo.end_date && new Date(combo.end_date) < now) return false;
-      if (
-        combo.max_quantity !== null &&
-        combo.max_quantity !== undefined &&
-        combo.sold_count >= combo.max_quantity
-      ) {
-        return false;
-      }
       return Array.isArray(combo.items) && combo.items.length > 0;
     });
+
+    const withQuota = running.map((combo) => {
+      const hasLimit = combo.max_quantity !== null && combo.max_quantity !== undefined;
+      const remaining = hasLimit
+        ? Math.max(0, Number(combo.max_quantity) - Number(combo.sold_count || 0))
+        : null;
+      return Object.assign(combo, {
+        is_sold_out: remaining !== null && remaining <= 0,
+        remaining_quantity: remaining,
+      });
+    });
+
+    // Còn suất lên trước, hết suất xuống cuối (giữ thứ tự mới nhất trong từng nhóm)
+    return [...withQuota.filter((c) => !c.is_sold_out), ...withQuota.filter((c) => c.is_sold_out)];
   }
 
   async getComboById(id: string): Promise<Combo> {
