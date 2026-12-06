@@ -253,10 +253,6 @@ export class AuthService {
       throw new UnauthorizedException('Email hoặc mật khẩu không chính xác');
     }
 
-    if (user.is_locked) {
-      throw new ForbiddenException('Tài khoản của bạn đã bị quản trị viên khoá. Vui lòng liên hệ hỗ trợ.');
-    }
-
     const now = new Date();
     if (user.locked_until && user.locked_until > now) {
       throw this.lockedException(user.locked_until);
@@ -278,6 +274,11 @@ export class AuthService {
           ? `Email hoặc mật khẩu không chính xác (còn ${left} lần thử trước khi tài khoản bị tạm khoá ${LOGIN_LOCK_MINUTES} phút)`
           : 'Email hoặc mật khẩu không chính xác',
       );
+    }
+
+    // Chỉ báo "đã bị khoá" sau khi mật khẩu đúng, để người ngoài không dò được trạng thái khoá qua email
+    if (user.is_locked) {
+      throw new ForbiddenException('Tài khoản của bạn đã bị quản trị viên khoá. Vui lòng liên hệ hỗ trợ.');
     }
 
     if (user.failed_login_attempts || user.locked_until) {
