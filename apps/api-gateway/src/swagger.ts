@@ -721,6 +721,8 @@ export function setupSwagger(app: INestApplication): void {
           { name: 'search', in: 'query', schema: { type: 'string' } },
           { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date-time' } },
           { name: 'toDate', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'paymentState', in: 'query', description: 'UNPAID = PENDING (online) + CONFIRMED (COD chưa thu tiền); bỏ qua status', schema: { type: 'string', enum: ['UNPAID'] } },
+          { name: 'paymentMethod', in: 'query', schema: { type: 'string', enum: ['COD', 'MOMO', 'ZALOPAY', 'ATM'] } },
         ],
         responses: {
           200: {
@@ -738,6 +740,31 @@ export function setupSwagger(app: INestApplication): void {
             },
           },
           403: { description: 'CUSTOMER bị cấm truy cập danh sách quản trị' },
+        },
+      },
+    },
+
+    '/api/v1/orders/stats': {
+      get: {
+        tags: ['5. Orders'],
+        summary: 'Đếm đơn theo trạng thái + số đơn chưa thanh toán (STAFF / BRANCH_MANAGER / ADMIN)',
+        description: 'Cùng phạm vi và bộ lọc với GET /orders (branchId, search, fromDate, toDate, paymentMethod). UNPAID = PENDING + CONFIRMED có COD.',
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'branchId', in: 'query', schema: { type: 'string' } },
+          { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'toDate', in: 'query', schema: { type: 'string', format: 'date-time' } },
+        ],
+        responses: {
+          200: {
+            description: 'Số đơn theo trạng thái',
+            content: {
+              'application/json': {
+                example: { ALL: 12, UNPAID: 5, PENDING: 1, CONFIRMED: 4, PAID: 2, DELIVERING: 1, SHIPPED: 3, CANCELLED: 1 },
+              },
+            },
+          },
+          403: { description: 'CUSTOMER bị cấm' },
         },
       },
     },
