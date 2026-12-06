@@ -56,6 +56,10 @@ function getExpiryCheckIntervalMs(): number {
   return Number.isFinite(v) && v >= 5000 ? v : 60_000;
 }
 
+/** Điều kiện SQL "chưa thanh toán": online chờ cổng (PENDING) hoặc COD đã xác nhận nhưng chưa thu tiền. */
+const UNPAID_ORDER_SQL =
+  "(order.status = 'PENDING' OR (order.status = 'CONFIRMED' AND UPPER(COALESCE(order.payment_method, 'COD')) = 'COD'))";
+
 @Controller('orders')
 export class OrderController implements OnModuleInit, OnModuleDestroy {
   private expiryTimer?: NodeJS.Timeout;
@@ -1023,11 +1027,13 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  @UseGuards(JwtAuthGuard)
-  @Get()
-  async getAllOrders(@Req() req: any, @Query() query: QueryOrderDto) {
+  /**
+   * Phạm vi + bộ lọc chung cho danh sách đơn quản trị và thống kê đơn:
+   * quyền chi nhánh, branchId, tìm theo mã, khoảng ngày. Trạng thái do nơi gọi tự áp.
+   */
+  private buildAdminOrderQuery(req: any, query: QueryOrderDto) {
     const internalSecret = process.env.INTERNAL_SECRET;
-    const isInternalCall = Boolean(internalSecret && req.headers['x-internal-secret'] === internalSecret);
+    const isInternalCall = Boolean(internalSecret && req.headers?.['x-internal-secret'] === internalSecret);
 
     const user = req.user;
     const userRole = isInternalCall ? 'ADMIN' : user?.role;
@@ -1037,12 +1043,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       throw new HttpException('Khách hàng không có quyền truy cập danh sách đơn hàng quản trị', HttpStatus.FORBIDDEN);
     }
 
-    const page = Math.max(1, Number(query.page) || 1);
-    const limit = Math.min(1000, Math.max(1, Number(query.limit) || 10));
-    const skip = (page - 1) * limit;
-
-    const qb = this.orderRepository.createQueryBuilder('order')
-      .leftJoinAndSelect('order.items', 'items');
+    const qb = this.orderRepository.createQueryBuilder('order');
 
     // Phân quyền chi nhánh
     if (userRole === 'BRANCH_MANAGER' || userRole === 'STAFF') {
@@ -1058,11 +1059,6 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       }
     } else {
       throw new HttpException('Bạn không có quyền truy cập danh sách đơn hàng', HttpStatus.FORBIDDEN);
-    }
-
-    // Lọc theo trạng thái
-    if (query.status) {
-      qb.andWhere('order.status = :status', { status: query.status });
     }
 
     // Tìm kiếm theo ID đơn hàng
@@ -1095,6 +1091,30 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       qb.andWhere('order.created_at <= :toDate', { toDate: new Date(query.toDate) });
     }
 
+    if (query.paymentMethod) {
+      qb.andWhere('order.payment_method = :paymentMethod', { paymentMethod: query.paymentMethod.toUpperCase() });
+    }
+
+    return qb;
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get()
+  async getAllOrders(@Req() req: any, @Query() query: QueryOrderDto) {
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(1000, Math.max(1, Number(query.limit) || 10));
+    const skip = (page - 1) * limit;
+
+    const qb = this.buildAdminOrderQuery(req, query).leftJoinAndSelect('order.items', 'items');
+
+    // "Chưa thanh toán" = đơn online chờ cổng thanh toán (PENDING) + đơn COD đã xác nhận nhưng chưa thu tiền (CONFIRMED)
+    if (query.paymentState === 'UNPAID') {
+      qb.andWhere(UNPAID_ORDER_SQL);
+    } else if (query.status) {
+      // Lọc theo trạng thái
+      qb.andWhere('order.status = :status', { status: query.status });
+    }
+
     qb.orderBy('order.created_at', 'DESC')
       .skip(skip)
       .take(limit);
@@ -1109,6 +1129,32 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       limit,
       totalPages,
     };
+  }
+
+  /**
+   * Đếm đơn theo từng trạng thái + số đơn chưa thanh toán (UNPAID), cùng phạm vi/bộ lọc với GET /orders.
+   * Dùng cho các ô thống kê ở trang Đơn hàng và Tổng quan, không phải tải hết đơn về FE để đếm.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('stats')
+  async getOrderStats(@Req() req: any, @Query() query: QueryOrderDto) {
+    const rows: Array<{ status: string; cnt: string | number; unpaid: string | number | null }> =
+      await this.buildAdminOrderQuery(req, query)
+        .select('order.status', 'status')
+        .addSelect('COUNT(*)', 'cnt')
+        .addSelect(`SUM(CASE WHEN ${UNPAID_ORDER_SQL} THEN 1 ELSE 0 END)`, 'unpaid')
+        .groupBy('order.status')
+        .getRawMany();
+
+    const counts: Record<string, number> = { ALL: 0, UNPAID: 0 };
+    Object.values(OrderStatus).forEach((st) => (counts[st] = 0));
+    for (const row of rows) {
+      const n = Number(row.cnt) || 0;
+      counts[row.status] = (counts[row.status] || 0) + n;
+      counts.ALL += n;
+      counts.UNPAID += Number(row.unpaid) || 0;
+    }
+    return counts;
   }
 
   @Get('branch/:branchId/active-count')

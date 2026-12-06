@@ -33,6 +33,16 @@ describe('Order Service Query Tests (CSM-29: GET /orders/my, GET /orders, GET /o
       items: [],
     },
     {
+      id: 'order-004',
+      user_id: 'usr-customer-02',
+      branch_id: 'br-01',
+      total_amount: 90000,
+      payment_method: 'COD',
+      status: OrderStatus.CONFIRMED,
+      created_at: new Date('2026-10-13T10:00:00Z'),
+      items: [],
+    },
+    {
       id: 'order-003',
       user_id: 'usr-customer-02',
       branch_id: 'br-01',
@@ -62,6 +72,34 @@ describe('Order Service Query Tests (CSM-29: GET /orders/my, GET /orders, GET /o
         return mockQueryBuilder;
       }),
       orderBy: jest.fn().mockReturnThis(),
+      select: jest.fn().mockImplementation((sel: string) => {
+        qbState.selects = [sel];
+        return mockQueryBuilder;
+      }),
+      addSelect: jest.fn().mockImplementation((sel: string) => {
+        qbState.selects.push(sel);
+        return mockQueryBuilder;
+      }),
+      groupBy: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockImplementation(() => {
+        let filtered = [...sampleOrders];
+        if (qbState.params.userBranch) {
+          filtered = filtered.filter((o) => o.branch_id === qbState.params.userBranch);
+        }
+        if (qbState.params.filterBranch) {
+          filtered = filtered.filter((o) => o.branch_id === qbState.params.filterBranch);
+        }
+        const isUnpaid = (o: Partial<Order>) =>
+          o.status === OrderStatus.PENDING || (o.status === OrderStatus.CONFIRMED && o.payment_method === 'COD');
+        const groups = new Map<string, { status: string; cnt: number; unpaid: number }>();
+        filtered.forEach((o) => {
+          const g = groups.get(o.status as string) || { status: o.status as string, cnt: 0, unpaid: 0 };
+          g.cnt++;
+          if (isUnpaid(o)) g.unpaid++;
+          groups.set(o.status as string, g);
+        });
+        return Promise.resolve([...groups.values()].map((g) => ({ ...g, cnt: String(g.cnt), unpaid: String(g.unpaid) })));
+      }),
       skip: jest.fn().mockImplementation((val: number) => {
         qbState.skipVal = val;
         return mockQueryBuilder;
@@ -201,7 +239,7 @@ describe('Order Service Query Tests (CSM-29: GET /orders/my, GET /orders, GET /o
     it('ADMIN gọi GET /orders -> Xem được tất cả hoặc lọc theo branchId mong muốn', async () => {
       const mockReq = { user: { id: 'admin-01', role: 'ADMIN' }, headers: {} };
       const resAll = await orderController.getAllOrders(mockReq, {});
-      expect(resAll.total).toBe(3);
+      expect(resAll.total).toBe(4);
       expect(resAll.totalPages).toBe(1);
 
       const resFilter = await orderController.getAllOrders(mockReq, { branchId: 'br-02' });
@@ -216,6 +254,42 @@ describe('Order Service Query Tests (CSM-29: GET /orders/my, GET /orders, GET /o
       const res = await orderController.getAllOrders(mockReq, { search: '003' });
       expect(res.total).toBe(1);
       expect(res.items[0].id).toBe('order-003');
+    });
+  });
+
+  describe('2b. Đơn chưa thanh toán (FE #92): PENDING online + CONFIRMED COD', () => {
+    const admin = { user: { id: 'admin-01', role: 'ADMIN' }, headers: {} };
+
+    it('GET /orders?paymentState=UNPAID lọc bằng điều kiện gồm cả COD đã xác nhận, bỏ qua status', async () => {
+      await orderController.getAllOrders(admin, { paymentState: 'UNPAID', status: OrderStatus.PAID } as any);
+      const unpaidClause = qbState.whereClauses.find((c: string) => c.includes("order.status = 'PENDING'"));
+      expect(unpaidClause).toContain("order.status = 'CONFIRMED'");
+      expect(unpaidClause).toContain("'COD'");
+      expect(qbState.params.status).toBeUndefined();
+    });
+
+    it('GET /orders/stats đếm theo trạng thái và UNPAID (đơn COD CONFIRMED được tính là chưa thanh toán)', async () => {
+      const counts = await orderController.getOrderStats(admin, {});
+      expect(counts.ALL).toBe(4);
+      expect(counts.PENDING).toBe(1);
+      expect(counts.CONFIRMED).toBe(2);
+      expect(counts.PAID).toBe(1);
+      expect(counts.DELIVERING).toBe(0);
+      // order-001 (PENDING) + order-004 (COD CONFIRMED); order-002 MOMO CONFIRMED không tính
+      expect(counts.UNPAID).toBe(2);
+    });
+
+    it('GET /orders/stats của cửa hàng trưởng chỉ đếm đơn chi nhánh mình', async () => {
+      const mgr = { user: { id: 'mgr-01', role: 'BRANCH_MANAGER', branch_id: 'br-01' }, headers: {} };
+      const counts = await orderController.getOrderStats(mgr, { branchId: 'br-02' });
+      expect(qbState.params.userBranch).toBe('br-01');
+      expect(counts.ALL).toBe(3);
+      expect(counts.UNPAID).toBe(2);
+    });
+
+    it('CUSTOMER gọi GET /orders/stats -> 403', async () => {
+      const cus = { user: { id: 'usr-customer-01', role: 'CUSTOMER' }, headers: {} };
+      await expect(orderController.getOrderStats(cus, {})).rejects.toThrow(HttpException);
     });
   });
 

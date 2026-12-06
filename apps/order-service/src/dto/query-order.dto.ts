@@ -1,4 +1,4 @@
-import { IsOptional, IsEnum, IsInt, Min, Max, IsString } from 'class-validator';
+import { IsOptional, IsEnum, IsIn, IsInt, Min, Max, IsString } from 'class-validator';
 import { Type } from 'class-transformer';
 import { OrderStatus } from '../entities/order.entity';
 
@@ -42,4 +42,13 @@ export class QueryOrderDto extends QueryMyOrderDto {
   @IsOptional()
   @IsString({ message: 'toDate phải là chuỗi định dạng ngày' })
   toDate?: string;
+
+  /** UNPAID = đơn chưa thanh toán (PENDING online + CONFIRMED COD). Khi có thì bỏ qua `status`. */
+  @IsOptional()
+  @IsIn(['UNPAID'], { message: 'paymentState chỉ nhận UNPAID' })
+  paymentState?: 'UNPAID';
+
+  @IsOptional()
+  @IsString({ message: 'paymentMethod phải là chuỗi' })
+  paymentMethod?: string;
 }
