@@ -32,6 +32,7 @@ import { LogoutDto } from './dto/logout.dto';
 import { SendRegisterOtpDto } from './dto/send-register-otp.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { UpdateUserLockDto } from './dto/update-user-lock.dto';
 
 @Controller('auth')
 export class AuthController {
@@ -123,6 +124,22 @@ export class AuthController {
   @Get('users')
   getUsers(@Req() req: any, @Query('role') role?: string) {
     return this.authService.getUsers(req.user?.role, role);
+  }
+
+  /** Chỉ ADMIN mới có quyền khoá hoặc mở khoá tài khoản người dùng */
+  @UseGuards(AuthGuard)
+  @Patch('users/:id/lock')
+  setUserLockStatus(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() body: UpdateUserLockDto,
+  ) {
+    return this.authService.setUserLockStatus(
+      req.user.sub || req.user.id,
+      req.user?.role,
+      id,
+      body.is_locked,
+    );
   }
 }
 

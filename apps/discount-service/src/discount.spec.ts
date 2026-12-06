@@ -559,13 +559,16 @@ describe('DiscountService & DiscountController Unit Tests', () => {
       await expect(service.createVoucher({ ...base, discount_value: 14 })).rejects.toThrow('từ 1.000đ');
     });
 
-    it('Chặn mức giảm lớn hơn đơn tối thiểu (VD: giảm 20.000.000đ cho đơn 50.000đ, hoặc đơn 0đ)', async () => {
+    it('Chặn mức giảm lớn hơn đơn tối thiểu (VD: giảm 20.000.000đ cho đơn 50.000đ)', async () => {
       await expect(service.createVoucher({ ...base, discount_value: 20_000_000 })).rejects.toThrow(
         'không được lớn hơn đơn tối thiểu',
       );
-      await expect(service.createVoucher({ ...base, min_order_value: 0 })).rejects.toThrow(
-        'không được lớn hơn đơn tối thiểu',
-      );
+    });
+
+    it('Cho phép voucher tiền mặt khi đơn tối thiểu 0đ (không yêu cầu); số tiền giảm vẫn không vượt giá trị đơn', async () => {
+      await expect(service.createVoucher({ ...base, min_order_value: 0 })).resolves.toMatchObject({
+        min_order_value: 0,
+      });
     });
 
     it('Đơn tối thiểu phải bằng 0 hoặc từ 1.000đ; voucher % phải có giảm tối đa', async () => {
