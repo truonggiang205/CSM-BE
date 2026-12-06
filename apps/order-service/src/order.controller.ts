@@ -9,13 +9,17 @@ import {
   HttpException,
   HttpStatus,
   UseGuards,
+  UseFilters,
+  UseInterceptors,
+  UploadedFiles,
   Req,
   Optional,
   OnModuleInit,
   OnModuleDestroy,
 } from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, LessThan, Not } from 'typeorm';
+import { Repository, LessThan, Not, In } from 'typeorm';
 import { randomUUID } from 'crypto';
 import axios from 'axios';
 import { requireEnv } from '@csm/config';
@@ -23,6 +27,8 @@ import { Order, OrderStatus } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderReview } from './entities/order-review.entity';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { MulterExceptionFilter } from './filters/multer-exception.filter';
+import { MAX_PROOF_FILES, MAX_PROOF_SIZE, saveProofImages } from './utils/proof-storage';
 import {
   StoreSettingsService,
   computeShippingFee,
@@ -49,6 +55,10 @@ function getExpiryCheckIntervalMs(): number {
   const v = Number(process.env.ORDER_EXPIRY_CHECK_INTERVAL_MS);
   return Number.isFinite(v) && v >= 5000 ? v : 60_000;
 }
+
+/** Điều kiện SQL "chưa thanh toán": online chờ cổng (PENDING) hoặc COD đã xác nhận nhưng chưa thu tiền. */
+const UNPAID_ORDER_SQL =
+  "(order.status = 'PENDING' OR (order.status = 'CONFIRMED' AND UPPER(COALESCE(order.payment_method, 'COD')) = 'COD'))";
 
 @Controller('orders')
 export class OrderController implements OnModuleInit, OnModuleDestroy {
@@ -481,6 +491,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
         total_amount: totalAmount,
         payment_method: paymentMethod || 'COD',
         status: initialStatus,
+        confirmed_at: initialStatus === OrderStatus.CONFIRMED ? new Date() : null,
       });
 
       order.items = verifiedItems.map(item => this.orderItemRepository.create({
@@ -495,18 +506,6 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
 
       savedOrder = await this.orderRepository.save(order);
       console.log(`[OrderService] Đã lưu đơn hàng (${initialStatus}) vào Database: ${savedOrder.id}`);
-
-      if (initialStatus === OrderStatus.CONFIRMED) {
-        try {
-          await axios.post(`${INVENTORY_SERVICE_URL}/inventory/confirm-deduct`, {
-            branchId: branchId.toString(),
-            referenceId: savedOrder.id,
-            items: aggregatedInventoryItems,
-          });
-        } catch (confirmErr: any) {
-          console.error('[OrderService] Confirm deduct kho thất bại:', confirmErr?.message);
-        }
-      }
 
       if (appliedVoucherCode) {
         try {
@@ -544,7 +543,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
               {
                 branchId: branchId.toString(),
                 referenceId: orderId,
-                items: verifiedItems.map(i => ({ productId: i.productId, quantity: i.quantity })),
+                items: aggregatedInventoryItems,
               },
               { timeout: 5000 },
             );
@@ -575,6 +574,60 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
           throw new HttpException(
             claimErr.response?.data?.message || 'Voucher đã hết lượt sử dụng hoặc timeout trong lúc đặt hàng',
             HttpStatus.BAD_REQUEST,
+          );
+        }
+      }
+
+      // Đơn COD: trừ kho chính thức SAU khi voucher đã claim thành công (hàng vẫn đang reserve nên
+      // các bước rollback phía trên chỉ cần release-stock). Nếu trừ kho lỗi thì phải rollback toàn bộ,
+      // không được để đơn CONFIRMED trong khi kho chưa trừ và hàng bị giữ mãi.
+      if (initialStatus === OrderStatus.CONFIRMED) {
+        try {
+          await axios.post(
+            `${INVENTORY_SERVICE_URL}/inventory/confirm-deduct`,
+            {
+              branchId: branchId.toString(),
+              referenceId: savedOrder.id,
+              items: aggregatedInventoryItems,
+            },
+            { timeout: 5000 },
+          );
+        } catch (confirmErr: any) {
+          console.error('[OrderService] Confirm deduct kho thất bại, rollback đơn COD:', confirmErr?.message);
+          try {
+            await this.orderItemRepository
+              .createQueryBuilder()
+              .delete()
+              .where('order_id = :orderId', { orderId: savedOrder.id })
+              .execute();
+            await this.orderRepository.delete(savedOrder.id);
+          } catch (delErr: any) {
+            console.error('[OrderService] Lỗi khi xoá đơn hàng rollback:', delErr.message);
+          }
+          try {
+            await axios.post(
+              `${INVENTORY_SERVICE_URL}/inventory/release-stock`,
+              { branchId: branchId.toString(), referenceId: orderId, items: aggregatedInventoryItems },
+              { timeout: 5000 },
+            );
+          } catch (relErr: any) {
+            console.error('[CRITICAL] Rollback tồn kho thất bại! Cần can thiệp thủ công.', relErr?.message);
+          }
+          if (appliedVoucherCode) {
+            try {
+              await axios.post(
+                `${DISCOUNT_SERVICE_URL}/discounts/vouchers/release`,
+                { code: appliedVoucherCode, userId: userId.toString(), orderId: savedOrder.id },
+                { headers: { 'x-internal-secret': requireEnv('INTERNAL_SECRET') }, timeout: 5000 },
+              );
+            } catch (relErr: any) {
+              console.error('[OrderService] Lỗi giải phóng voucher trong rollback:', relErr.message);
+            }
+          }
+          await releaseFlashSale();
+          throw new HttpException(
+            'Hệ thống kho đang bận, chưa thể xác nhận đơn. Vui lòng thử đặt lại sau ít phút.',
+            HttpStatus.SERVICE_UNAVAILABLE,
           );
         }
       }
@@ -728,7 +781,11 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
           );
         }
         // Nhân viên không được huỷ đơn đã thanh toán (phát sinh hoàn tiền) -> cần quản lý hoặc admin
-        if (userRole === 'STAFF' && oldStatus === OrderStatus.PAID && newStatus === OrderStatus.CANCELLED) {
+        if (
+          userRole === 'STAFF' &&
+          (oldStatus === OrderStatus.PAID || oldStatus === OrderStatus.DELIVERING) &&
+          newStatus === OrderStatus.CANCELLED
+        ) {
           throw new HttpException(
             'Đơn đã thanh toán cần quản lý chi nhánh huỷ và hoàn tiền, nhân viên không được huỷ',
             HttpStatus.FORBIDDEN,
@@ -737,16 +794,60 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       } else if (userRole !== 'ADMIN') {
         throw new HttpException('Bạn không có quyền thực hiện thao tác này', HttpStatus.FORBIDDEN);
       }
+
+      // Đơn thanh toán online đang chờ khách trả tiền: chỉ cổng thanh toán (gọi nội bộ) mới được xác nhận.
+      // Nếu để người dùng xác nhận tay, đơn sẽ bị trừ kho khi chưa có tiền và callback sau đó không lên PAID được.
+      const isOnlinePayment = (order.payment_method || 'COD').toUpperCase() !== 'COD';
+      if (
+        isOnlinePayment &&
+        oldStatus === OrderStatus.PENDING &&
+        (newStatus === OrderStatus.CONFIRMED || newStatus === OrderStatus.PAID)
+      ) {
+        throw new HttpException(
+          'Đơn thanh toán online đang chờ khách thanh toán, hệ thống sẽ tự xác nhận khi nhận được tiền',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
     }
 
     // 2. Kiểm tra bảng chuyển trạng thái hợp lệ
     const VALID_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
       [OrderStatus.PENDING]: [OrderStatus.CONFIRMED, OrderStatus.CANCELLED],
-      [OrderStatus.CONFIRMED]: [OrderStatus.PAID, OrderStatus.SHIPPED, OrderStatus.CANCELLED],
-      [OrderStatus.PAID]: [OrderStatus.SHIPPED, OrderStatus.CANCELLED],
+      // Đơn COD phải ghi nhận đã thu tiền (PAID) rồi mới được giao, không đi thẳng CONFIRMED -> SHIPPED
+      [OrderStatus.CONFIRMED]: [OrderStatus.PAID, OrderStatus.CANCELLED],
+      // Shop bắt đầu giao (DELIVERING) rồi mới xác nhận đã giao tới khách (SHIPPED)
+      [OrderStatus.PAID]: [OrderStatus.DELIVERING, OrderStatus.CANCELLED],
+      [OrderStatus.DELIVERING]: [OrderStatus.SHIPPED, OrderStatus.CANCELLED],
       [OrderStatus.SHIPPED]: [],
       [OrderStatus.CANCELLED]: [],
     };
+
+    if (oldStatus === OrderStatus.CONFIRMED && newStatus === OrderStatus.SHIPPED) {
+      throw new HttpException(
+        'Đơn COD cần ghi nhận đã thanh toán trước khi giao hàng',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    if (oldStatus === OrderStatus.PAID && newStatus === OrderStatus.SHIPPED) {
+      throw new HttpException(
+        'Cần chuyển đơn sang "Đang giao" trước khi xác nhận đã giao',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    // Bắt buộc ảnh minh chứng: đóng gói đủ hàng trước khi giao, và ảnh lúc giao xong
+    if (!isInternalCall) {
+      if (newStatus === OrderStatus.DELIVERING && !(order.packing_proof_urls || []).length) {
+        throw new HttpException(
+          'Cần tải ảnh minh chứng đóng gói đủ hàng trước khi bắt đầu giao',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      if (newStatus === OrderStatus.SHIPPED && !(order.delivery_proof_urls || []).length) {
+        throw new HttpException('Cần tải ảnh minh chứng đã giao hàng trước khi xác nhận đã giao', HttpStatus.BAD_REQUEST);
+      }
+    }
 
     const allowedNextStatuses = VALID_TRANSITIONS[oldStatus] || [];
     if (!allowedNextStatuses.includes(newStatus)) {
@@ -805,9 +906,11 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    // Huỷ đơn đã trừ kho chính thức (CONFIRMED / PAID, vd. đơn COD) -> hoàn hàng về kho
+    // Huỷ đơn đã trừ kho chính thức (CONFIRMED / PAID / DELIVERING, vd. đơn COD) -> hoàn hàng về kho
     if (
-      (oldStatus === OrderStatus.CONFIRMED || oldStatus === OrderStatus.PAID) &&
+      (oldStatus === OrderStatus.CONFIRMED ||
+        oldStatus === OrderStatus.PAID ||
+        oldStatus === OrderStatus.DELIVERING) &&
       newStatus === OrderStatus.CANCELLED
     ) {
       try {
@@ -863,6 +966,18 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     }
 
     order.status = newStatus;
+    const now = new Date();
+    const timestampField: Partial<Record<OrderStatus, keyof Order>> = {
+      [OrderStatus.CONFIRMED]: 'confirmed_at',
+      [OrderStatus.PAID]: 'paid_at',
+      [OrderStatus.DELIVERING]: 'delivering_at',
+      [OrderStatus.SHIPPED]: 'shipped_at',
+      [OrderStatus.CANCELLED]: 'cancelled_at',
+    };
+    const field = timestampField[newStatus];
+    if (field) {
+      (order as any)[field] = now;
+    }
     return await this.orderRepository.save(order);
   }
 
@@ -881,6 +996,16 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     const where: any = { user_id: userId.toString() };
     if (query.status) {
       where.status = query.status;
+    } else if (query.statuses) {
+      const valid = Object.values(OrderStatus) as string[];
+      const list = query.statuses
+        .split(',')
+        .map((x) => x.trim().toUpperCase())
+        .filter((x) => valid.includes(x));
+      if (list.length === 0) {
+        throw new HttpException('Trạng thái đơn hàng không hợp lệ', HttpStatus.BAD_REQUEST);
+      }
+      where.status = In(list);
     }
 
     const [items, total] = await this.orderRepository.findAndCount({
@@ -902,11 +1027,13 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  @UseGuards(JwtAuthGuard)
-  @Get()
-  async getAllOrders(@Req() req: any, @Query() query: QueryOrderDto) {
+  /**
+   * Phạm vi + bộ lọc chung cho danh sách đơn quản trị và thống kê đơn:
+   * quyền chi nhánh, branchId, tìm theo mã, khoảng ngày. Trạng thái do nơi gọi tự áp.
+   */
+  private buildAdminOrderQuery(req: any, query: QueryOrderDto) {
     const internalSecret = process.env.INTERNAL_SECRET;
-    const isInternalCall = Boolean(internalSecret && req.headers['x-internal-secret'] === internalSecret);
+    const isInternalCall = Boolean(internalSecret && req.headers?.['x-internal-secret'] === internalSecret);
 
     const user = req.user;
     const userRole = isInternalCall ? 'ADMIN' : user?.role;
@@ -916,12 +1043,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       throw new HttpException('Khách hàng không có quyền truy cập danh sách đơn hàng quản trị', HttpStatus.FORBIDDEN);
     }
 
-    const page = Math.max(1, Number(query.page) || 1);
-    const limit = Math.min(1000, Math.max(1, Number(query.limit) || 10));
-    const skip = (page - 1) * limit;
-
-    const qb = this.orderRepository.createQueryBuilder('order')
-      .leftJoinAndSelect('order.items', 'items');
+    const qb = this.orderRepository.createQueryBuilder('order');
 
     // Phân quyền chi nhánh
     if (userRole === 'BRANCH_MANAGER' || userRole === 'STAFF') {
@@ -937,11 +1059,6 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       }
     } else {
       throw new HttpException('Bạn không có quyền truy cập danh sách đơn hàng', HttpStatus.FORBIDDEN);
-    }
-
-    // Lọc theo trạng thái
-    if (query.status) {
-      qb.andWhere('order.status = :status', { status: query.status });
     }
 
     // Tìm kiếm theo ID đơn hàng
@@ -974,6 +1091,30 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       qb.andWhere('order.created_at <= :toDate', { toDate: new Date(query.toDate) });
     }
 
+    if (query.paymentMethod) {
+      qb.andWhere('order.payment_method = :paymentMethod', { paymentMethod: query.paymentMethod.toUpperCase() });
+    }
+
+    return qb;
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get()
+  async getAllOrders(@Req() req: any, @Query() query: QueryOrderDto) {
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(1000, Math.max(1, Number(query.limit) || 10));
+    const skip = (page - 1) * limit;
+
+    const qb = this.buildAdminOrderQuery(req, query).leftJoinAndSelect('order.items', 'items');
+
+    // "Chưa thanh toán" = đơn online chờ cổng thanh toán (PENDING) + đơn COD đã xác nhận nhưng chưa thu tiền (CONFIRMED)
+    if (query.paymentState === 'UNPAID') {
+      qb.andWhere(UNPAID_ORDER_SQL);
+    } else if (query.status) {
+      // Lọc theo trạng thái
+      qb.andWhere('order.status = :status', { status: query.status });
+    }
+
     qb.orderBy('order.created_at', 'DESC')
       .skip(skip)
       .take(limit);
@@ -988,6 +1129,32 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       limit,
       totalPages,
     };
+  }
+
+  /**
+   * Đếm đơn theo từng trạng thái + số đơn chưa thanh toán (UNPAID), cùng phạm vi/bộ lọc với GET /orders.
+   * Dùng cho các ô thống kê ở trang Đơn hàng và Tổng quan, không phải tải hết đơn về FE để đếm.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('stats')
+  async getOrderStats(@Req() req: any, @Query() query: QueryOrderDto) {
+    const rows: Array<{ status: string; cnt: string | number; unpaid: string | number | null }> =
+      await this.buildAdminOrderQuery(req, query)
+        .select('order.status', 'status')
+        .addSelect('COUNT(*)', 'cnt')
+        .addSelect(`SUM(CASE WHEN ${UNPAID_ORDER_SQL} THEN 1 ELSE 0 END)`, 'unpaid')
+        .groupBy('order.status')
+        .getRawMany();
+
+    const counts: Record<string, number> = { ALL: 0, UNPAID: 0 };
+    Object.values(OrderStatus).forEach((st) => (counts[st] = 0));
+    for (const row of rows) {
+      const n = Number(row.cnt) || 0;
+      counts[row.status] = (counts[row.status] || 0) + n;
+      counts.ALL += n;
+      counts.UNPAID += Number(row.unpaid) || 0;
+    }
+    return counts;
   }
 
   @Get('branch/:branchId/active-count')
@@ -1008,6 +1175,53 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       order: { created_at: 'DESC' },
       take: 6,
     });
+  }
+
+  // --- ẢNH MINH CHỨNG ĐÓNG GÓI / GIAO HÀNG ---
+  // stage=PACKING: đơn đang "Đã thanh toán", chụp hàng đã đóng gói đủ trước khi bắt đầu giao.
+  // stage=DELIVERY: đơn đang "Đang giao", chụp lúc giao xong cho khách.
+  // Mỗi lần tải lên sẽ thay toàn bộ ảnh của bước đó (tối đa 3 ảnh, mỗi ảnh ≤ 2MB).
+  @UseGuards(JwtAuthGuard)
+  @Post(':id/proof')
+  @UseFilters(MulterExceptionFilter)
+  @UseInterceptors(FilesInterceptor('images', MAX_PROOF_FILES, { limits: { fileSize: MAX_PROOF_SIZE } }))
+  async uploadDeliveryProof(
+    @Param('id') id: string,
+    @Body('stage') stage: string,
+    @UploadedFiles() files: Express.Multer.File[],
+    @Req() req: any,
+  ) {
+    const order = await this.orderRepository.findOne({ where: { id }, relations: ['items'] });
+    if (!order) {
+      throw new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND);
+    }
+
+    const role = req.user?.role;
+    const userBranchId = req.user?.branch_id;
+    if (role === 'BRANCH_MANAGER' || role === 'STAFF') {
+      if (!userBranchId || order.branch_id.toString() !== userBranchId.toString()) {
+        throw new HttpException('Chỉ được cập nhật đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN);
+      }
+    } else if (role !== 'ADMIN') {
+      throw new HttpException('Bạn không có quyền tải ảnh minh chứng', HttpStatus.FORBIDDEN);
+    }
+
+    const normalizedStage = (stage || '').toUpperCase();
+    if (normalizedStage === 'PACKING') {
+      if (order.status !== OrderStatus.PAID) {
+        throw new HttpException('Chỉ tải ảnh đóng gói khi đơn đã thanh toán và chưa giao', HttpStatus.BAD_REQUEST);
+      }
+      order.packing_proof_urls = await saveProofImages(files);
+    } else if (normalizedStage === 'DELIVERY') {
+      if (order.status !== OrderStatus.DELIVERING) {
+        throw new HttpException('Chỉ tải ảnh giao hàng khi đơn đang giao', HttpStatus.BAD_REQUEST);
+      }
+      order.delivery_proof_urls = await saveProofImages(files);
+    } else {
+      throw new HttpException('stage phải là PACKING hoặc DELIVERY', HttpStatus.BAD_REQUEST);
+    }
+
+    return this.orderRepository.save(order);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -1039,7 +1253,11 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     if (order.user_id !== String(userId)) {
       throw new HttpException('Bạn không có quyền đánh giá đơn hàng này', HttpStatus.FORBIDDEN);
     }
-    if (order.status !== OrderStatus.SHIPPED && order.status !== OrderStatus.PAID) {
+    if (
+      order.status !== OrderStatus.SHIPPED &&
+      order.status !== OrderStatus.PAID &&
+      order.status !== OrderStatus.DELIVERING
+    ) {
       throw new HttpException('Chỉ có thể đánh giá đơn hàng đã thanh toán hoặc đã giao', HttpStatus.BAD_REQUEST);
     }
     const existing = await this.orderReviewRepository.findOne({ where: { order_id: id } });

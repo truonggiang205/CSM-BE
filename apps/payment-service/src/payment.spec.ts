@@ -249,7 +249,7 @@ describe('PaymentController (Unit Tests)', () => {
       expect(mockedAxios.patch).not.toHaveBeenCalled();
     });
 
-    it('Đơn hàng đã CONFIRMED: trả về 200 ngay và không gọi cập nhật trạng thái', async () => {
+    it('Đơn hàng đã CONFIRMED (kho đã trừ): chỉ chuyển tiếp lên PAID, không trừ kho lần 2', async () => {
       const validToken = jwt.sign({ orderId: 'order-confirmed' }, SECRET, { expiresIn: '10m' });
       mockedAxios.get.mockResolvedValueOnce({
         data: {
@@ -259,6 +259,7 @@ describe('PaymentController (Unit Tests)', () => {
           status: 'CONFIRMED',
         },
       });
+      mockedAxios.patch.mockResolvedValueOnce({ data: { id: 'order-confirmed', status: 'PAID' } });
 
       const res = await controller.simulateSuccessPost(
         { orderId: 'order-confirmed', token: validToken },
@@ -266,9 +267,14 @@ describe('PaymentController (Unit Tests)', () => {
       );
 
       expect(res.success).toBe(true);
-      expect(res.idempotent).toBe(true);
-      expect(res.status).toBe('CONFIRMED');
-      expect(mockedAxios.patch).not.toHaveBeenCalled();
+      expect(res.idempotent).toBe(false);
+      expect(res.status).toBe('PAID');
+      expect(mockedAxios.patch).toHaveBeenCalledTimes(1);
+      expect(mockedAxios.patch).toHaveBeenCalledWith(
+        expect.stringContaining('/orders/order-confirmed/status'),
+        { status: 'PAID' },
+        expect.anything(),
+      );
     });
   });
 

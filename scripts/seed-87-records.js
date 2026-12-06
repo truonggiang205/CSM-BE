@@ -102,9 +102,13 @@ async function seed() {
     const userId = allUserIds[i % allUserIds.length];
     const branchId = branches[i % branches.length];
     const paymentMethod = paymentMethods[i % paymentMethods.length];
-    // Distribute realistic statuses: 45% SHIPPED, 25% PAID, 15% CONFIRMED, 10% PENDING, 5% CANCELLED
+    // Distribute realistic statuses matching order flow:
+    // - COD không dừng ở PENDING (vào thẳng CONFIRMED)
+    // - Online (MOMO/ZALOPAY/ATM) không dừng ở CONFIRMED (qua cổng thanh toán lên thẳng PAID)
     const rand = Math.random();
-    const status = rand < 0.45 ? 'SHIPPED' : rand < 0.70 ? 'PAID' : rand < 0.85 ? 'CONFIRMED' : rand < 0.95 ? 'PENDING' : 'CANCELLED';
+    let status = rand < 0.45 ? 'SHIPPED' : rand < 0.70 ? 'PAID' : rand < 0.85 ? 'CONFIRMED' : rand < 0.95 ? 'PENDING' : 'CANCELLED';
+    if (paymentMethod === 'COD' && status === 'PENDING') status = 'CONFIRMED';
+    if (paymentMethod !== 'COD' && status === 'CONFIRMED') status = 'PAID';
 
     // Random order date in last 30 days
     const daysAgo = Math.floor(Math.random() * 30);

@@ -17,18 +17,18 @@ export class CreateVoucherDto {
 
   @IsNumber({}, { message: 'Mức giảm phải là số' })
   @Min(1, { message: 'Mức giảm phải lớn hơn 0' })
-  @Max(100_000_000, { message: 'Mức giảm không vượt quá 100.000.000đ' })
+  @Max(99_999_999, { message: 'Mức giảm không vượt quá 99.999.999đ' })
   discount_value: number;
 
   @IsNumber({}, { message: 'Đơn tối thiểu phải là số' })
   @Min(0, { message: 'Đơn tối thiểu không được âm' })
-  @Max(100_000_000, { message: 'Đơn tối thiểu không vượt quá 100.000.000đ' })
+  @Max(99_999_999, { message: 'Đơn tối thiểu không vượt quá 99.999.999đ' })
   @IsOptional()
   min_order_value?: number;
 
   @IsNumber({}, { message: 'Giảm tối đa phải là số' })
   @Min(0, { message: 'Giảm tối đa không được âm' })
-  @Max(100_000_000, { message: 'Giảm tối đa không vượt quá 100.000.000đ' })
+  @Max(99_999_999, { message: 'Giảm tối đa không vượt quá 99.999.999đ' })
   @IsOptional()
   max_discount_amount?: number;
 

@@ -716,11 +716,13 @@ export function setupSwagger(app: INestApplication): void {
         parameters: [
           { name: 'page', in: 'query', schema: { type: 'number', default: 1 } },
           { name: 'limit', in: 'query', schema: { type: 'number', default: 10 } },
-          { name: 'status', in: 'query', schema: { type: 'string', enum: ['PENDING', 'CONFIRMED', 'PAID', 'SHIPPED', 'CANCELLED'] } },
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['PENDING', 'CONFIRMED', 'PAID', 'DELIVERING', 'SHIPPED', 'CANCELLED'] } },
           { name: 'branchId', in: 'query', schema: { type: 'string' } },
           { name: 'search', in: 'query', schema: { type: 'string' } },
           { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date-time' } },
           { name: 'toDate', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'paymentState', in: 'query', description: 'UNPAID = PENDING (online) + CONFIRMED (COD chưa thu tiền); bỏ qua status', schema: { type: 'string', enum: ['UNPAID'] } },
+          { name: 'paymentMethod', in: 'query', schema: { type: 'string', enum: ['COD', 'MOMO', 'ZALOPAY', 'ATM'] } },
         ],
         responses: {
           200: {
@@ -742,6 +744,31 @@ export function setupSwagger(app: INestApplication): void {
       },
     },
 
+    '/api/v1/orders/stats': {
+      get: {
+        tags: ['5. Orders'],
+        summary: 'Đếm đơn theo trạng thái + số đơn chưa thanh toán (STAFF / BRANCH_MANAGER / ADMIN)',
+        description: 'Cùng phạm vi và bộ lọc với GET /orders (branchId, search, fromDate, toDate, paymentMethod). UNPAID = PENDING + CONFIRMED có COD.',
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'branchId', in: 'query', schema: { type: 'string' } },
+          { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'toDate', in: 'query', schema: { type: 'string', format: 'date-time' } },
+        ],
+        responses: {
+          200: {
+            description: 'Số đơn theo trạng thái',
+            content: {
+              'application/json': {
+                example: { ALL: 12, UNPAID: 5, PENDING: 1, CONFIRMED: 4, PAID: 2, DELIVERING: 1, SHIPPED: 3, CANCELLED: 1 },
+              },
+            },
+          },
+          403: { description: 'CUSTOMER bị cấm' },
+        },
+      },
+    },
+
     '/api/v1/orders/my': {
       get: {
         tags: ['5. Orders'],
@@ -751,6 +778,7 @@ export function setupSwagger(app: INestApplication): void {
           { name: 'page', in: 'query', schema: { type: 'number', default: 1 } },
           { name: 'limit', in: 'query', schema: { type: 'number', default: 10 } },
           { name: 'status', in: 'query', schema: { type: 'string' } },
+          { name: 'statuses', in: 'query', description: 'Nhiều trạng thái, cách nhau dấu phẩy (vd. CONFIRMED,PAID)', schema: { type: 'string' } },
         ],
         responses: {
           200: { description: 'Danh sách đơn hàng của người dùng đang đăng nhập' },
@@ -793,7 +821,7 @@ export function setupSwagger(app: INestApplication): void {
                 type: 'object',
                 required: ['status'],
                 properties: {
-                  status: { type: 'string', enum: ['CONFIRMED', 'PAID', 'SHIPPED', 'CANCELLED'], example: 'CONFIRMED' },
+                  status: { type: 'string', enum: ['CONFIRMED', 'PAID', 'DELIVERING', 'SHIPPED', 'CANCELLED'], example: 'CONFIRMED' },
                 },
               },
             },

@@ -276,6 +276,11 @@ export class AuthService {
       );
     }
 
+    // Chỉ báo "đã bị khoá" sau khi mật khẩu đúng, để người ngoài không dò được trạng thái khoá qua email
+    if (user.is_locked) {
+      throw new ForbiddenException('Tài khoản của bạn đã bị quản trị viên khoá. Vui lòng liên hệ hỗ trợ.');
+    }
+
     if (user.failed_login_attempts || user.locked_until) {
       user.failed_login_attempts = 0;
       user.locked_until = null;
@@ -326,6 +331,9 @@ export class AuthService {
       if (!user) {
         throw new UnauthorizedException('Người dùng không tồn tại');
       }
+      if (user.is_locked) {
+        throw new UnauthorizedException('Tài khoản của bạn đã bị quản trị viên khoá');
+      }
 
       // Cấp access token mới (đọc lại role/chi nhánh hiện tại), giữ nguyên refresh token của phiên
       return { accessToken: this.signAccessToken(user), refreshToken };
@@ -345,6 +353,7 @@ export class AuthService {
       fullName: user.full_name || user.email.split('@')[0],
       phone: user.phone ?? null,
       avatarUrl: user.avatar_url ?? null,
+      is_locked: Boolean(user.is_locked),
       created_at: user.created_at,
       updated_at: user.updated_at,
     };
@@ -597,9 +606,56 @@ export class AuthService {
     const where = role ? { role: role as UserRole } : {};
     const users = await this.userRepository.find({
       where,
-      select: ['id', 'email', 'role', 'branch_id', 'full_name', 'phone', 'avatar_url', 'created_at', 'updated_at'],
+      select: [
+        'id',
+        'email',
+        'role',
+        'branch_id',
+        'full_name',
+        'phone',
+        'avatar_url',
+        'is_locked',
+        'created_at',
+        'updated_at',
+      ],
       order: { created_at: 'DESC' },
     });
     return users.map((u) => this.toPublicUser(u));
+  }
+
+  /** Khoá hoặc mở khoá tài khoản người dùng — chỉ dành cho ADMIN */
+  async setUserLockStatus(
+    requesterId: string,
+    requesterRole: UserRole | undefined,
+    targetUserId: string,
+    isLocked: boolean,
+  ) {
+    if (requesterRole !== UserRole.ADMIN) {
+      throw new ForbiddenException('Chỉ quản trị viên (ADMIN) mới có quyền khoá hoặc mở khoá tài khoản');
+    }
+    if (requesterId === targetUserId) {
+      throw new BadRequestException('Không thể tự khoá tài khoản của chính bạn');
+    }
+
+    const target = await this.findUserOrThrow(targetUserId);
+    if (target.role === UserRole.ADMIN) {
+      throw new ForbiddenException('Không thể khoá tài khoản quản trị viên');
+    }
+
+    target.is_locked = Boolean(isLocked);
+    if (!isLocked) {
+      target.failed_login_attempts = 0;
+      target.locked_until = null;
+    }
+    const saved = await this.userRepository.save(target);
+
+    if (isLocked) {
+      await this.revokeAllSessions(target.id);
+    }
+
+    return {
+      message: isLocked ? 'Đã khoá tài khoản thành công' : 'Đã mở khoá tài khoản thành công',
+      user: this.toPublicUser(saved),
+    };
   }
 }

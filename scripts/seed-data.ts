@@ -1057,7 +1057,8 @@ async function runSeed() {
         custToken: cust1Token,
         mgrToken: mgr1Token,
         branchId: 'br-01',
-        paymentMethod: 'MOMO',
+        // Đơn online không thể dừng ở CONFIRMED (cổng thanh toán đẩy thẳng lên PAID) nên dùng COD
+        paymentMethod: 'COD',
         items: [{ productId: getProdId('SKU-MLK-001'), quantity: 3 }],
         targetStatus: 'CONFIRMED',
         daysAgo: 4,
@@ -1205,12 +1206,40 @@ async function runSeed() {
             );
           }
         } else if (scen.targetStatus === 'SHIPPED') {
-          // CONFIRMED -> SHIPPED
+          // Ghi nhận thanh toán trước rồi mới giao: đơn online trả qua cổng mô phỏng, đơn COD quản lý thu tiền
+          if (scen.paymentMethod === 'MOMO' && paymentUrl) {
+            const urlObj = new URL(paymentUrl);
+            const token = urlObj.searchParams.get('token');
+            await axios.post(`${GATEWAY_URL}/payments/simulate-success`, { orderId, token });
+          } else {
+            await axios.patch(
+              `${GATEWAY_URL}/orders/${orderId}/status`,
+              { status: 'PAID' },
+              { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
+            );
+          }
+          // Shop chụp ảnh đóng gói, bắt đầu giao, chụp ảnh lúc giao xong rồi mới xác nhận đã giao
+          const uploadProof = async (stage: 'PACKING' | 'DELIVERY', rgb: [number, number, number]) => {
+            const proofPng = generatePngBuffer(120, 90, rgb[0], rgb[1], rgb[2]);
+            const proofForm = new FormData();
+            proofForm.append('stage', stage);
+            proofForm.append('images', new Blob([new Uint8Array(proofPng)], { type: 'image/png' }), `${stage.toLowerCase()}.png`);
+            const proofRes = await fetch(`${GATEWAY_URL}/orders/${orderId}/proof`, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${scen.mgrToken}` },
+              body: proofForm,
+            });
+            if (proofRes.status >= 300) {
+              throw new Error(`Tải ảnh minh chứng ${stage} thất bại (${proofRes.status})`);
+            }
+          };
+          await uploadProof('PACKING', [244, 196, 120]);
           await axios.patch(
             `${GATEWAY_URL}/orders/${orderId}/status`,
-            { status: 'CONFIRMED' },
+            { status: 'DELIVERING' },
             { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
           );
+          await uploadProof('DELIVERY', [120, 190, 150]);
           await axios.patch(
             `${GATEWAY_URL}/orders/${orderId}/status`,
             { status: 'SHIPPED' },

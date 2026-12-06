@@ -33,6 +33,10 @@ export class User {
   @Column({ type: 'varchar', length: 255, nullable: true })
   avatar_url: string | null;
 
+  /** Tài khoản bị quản trị viên khoá thủ công */
+  @Column({ type: 'boolean', default: false })
+  is_locked: boolean;
+
   /** Số lần đăng nhập sai liên tiếp (đặt lại khi đăng nhập đúng) */
   @Column({ type: 'int', default: 0 })
   failed_login_attempts: number;

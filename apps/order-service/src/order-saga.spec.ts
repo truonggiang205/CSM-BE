@@ -210,6 +210,47 @@ describe('Order Service Saga Rollback Test (Ep loi DB sau khi reserve-stock)', (
 
     console.log('✅ XÁC NHẬN SAGA BÙ TRỪ TIMEOUT THÀNH CÔNG: Order đã xoá, kho đã hoàn, voucher đã release.');
   });
+  it('Đơn COD: confirm-deduct lỗi -> BAT BUOC xoa order, release-stock, release voucher va tra 503', async () => {
+    const mockReq = { user: { id: 'usr-cod-1', role: 'CUSTOMER' }, headers: {} };
+    const orderDto = {
+      branchId: 'br-01',
+      items: [{ productId: 'prod-001', quantity: 2 }],
+      shippingAddress: '1 Le Loi',
+      paymentMethod: 'COD',
+      voucherCode: 'VOUCHER_COD',
+    };
+    mockedAxios.get.mockImplementation((url: string) => {
+      if (url.includes('/branches/')) return Promise.resolve({ data: { id: 'br-01' } } as any);
+      if (url.includes('/products/'))
+        return Promise.resolve({ data: { id: 'prod-001', name: 'Trà Sữa', base_price: 50000 } } as any);
+      return Promise.reject(new Error('Unknown GET URL'));
+    });
+    const calls: string[] = [];
+    mockedAxios.post.mockImplementation((url: string) => {
+      const key = url.replace(/^https?:\/\/[^/]+/, '');
+      calls.push(key);
+      if (url.includes('/discounts/vouchers/validate')) {
+        return Promise.resolve({ data: { valid: true, discountAmount: 10000 } } as any);
+      }
+      if (url.includes('/inventory/confirm-deduct')) {
+        return Promise.reject(new Error('connect ECONNREFUSED inventory-service'));
+      }
+      return Promise.resolve({ data: { success: true } } as any);
+    });
+    orderRepository.delete = jest.fn().mockResolvedValue({ affected: 1 });
+    orderRepository.save = jest.fn().mockImplementation((o) => Promise.resolve({ ...o, id: 'ord-cod-001' }));
+
+    await expect(orderController.createOrder(mockReq, orderDto as any)).rejects.toMatchObject({
+      status: HttpStatus.SERVICE_UNAVAILABLE,
+    });
+
+    expect(orderRepository.delete).toHaveBeenCalledWith('ord-cod-001');
+    expect(calls).toContain('/inventory/release-stock');
+    expect(calls).toContain('/discounts/vouchers/release');
+    // Voucher được claim trước, kho trừ sau (để rollback chỉ cần release-stock)
+    expect(calls.indexOf('/discounts/vouchers/claim')).toBeLessThan(calls.indexOf('/inventory/confirm-deduct'));
+  });
+
   it('Giờ Vàng: chỉ phần được cấp suất tính giá sale, phần vượt giới hạn tính giá gốc; lỗi giữ kho -> trả suất', async () => {
     const mockReq = { user: { id: 'usr-fs-1', role: 'CUSTOMER' }, headers: {} };
     const orderDto = {

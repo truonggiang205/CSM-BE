@@ -219,6 +219,26 @@ describe('DiscountService & DiscountController Unit Tests', () => {
     });
   });
 
+  describe('3f. Combo hết suất vẫn hiển thị cho khách (FE#94)', () => {
+    it('getPublicCombos trả cả combo hết suất (is_sold_out = true, xếp cuối), bỏ combo hết hạn', async () => {
+      const comboRepo = (service as any).comboRepo;
+      const item = [{ product_id: 'sku-1', product_name: 'Bánh mì', quantity: 1 }];
+      const past = new Date(Date.now() - 86_400_000);
+      comboRepo.find.mockResolvedValue([
+        { id: 'c-sold', name: 'Hết suất', max_quantity: 5, sold_count: 5, items: item },
+        { id: 'c-open', name: 'Còn suất', max_quantity: 5, sold_count: 2, items: item },
+        { id: 'c-unlimited', name: 'Không giới hạn', max_quantity: null, sold_count: 9, items: item },
+        { id: 'c-expired', name: 'Hết hạn', end_date: past, max_quantity: 5, sold_count: 0, items: item },
+      ]);
+
+      const list = await service.getPublicCombos();
+      expect(list.map((c) => c.id)).toEqual(['c-open', 'c-unlimited', 'c-sold']);
+      expect(list.find((c) => c.id === 'c-sold')).toMatchObject({ is_sold_out: true, remaining_quantity: 0 });
+      expect(list.find((c) => c.id === 'c-open')).toMatchObject({ is_sold_out: false, remaining_quantity: 3 });
+      expect(list.find((c) => c.id === 'c-unlimited')).toMatchObject({ is_sold_out: false, remaining_quantity: null });
+    });
+  });
+
   describe('3e. Kiểm tra tồn kho khi tạo combo (FE#30, FE#31)', () => {
     const combo = {
       name: 'Combo Ăn Trưa',
@@ -257,6 +277,57 @@ describe('DiscountService & DiscountController Unit Tests', () => {
       stockOf['p-com'] = [{ branch_id: 'br-02', available: 5 }];
       stockOf['p-nuoc'] = [{ branch_id: 'br-02', available: 3 }];
       await expect(service.createCombo(combo)).resolves.toBeDefined();
+    });
+
+    it('Các món nằm ở những chi nhánh khác nhau, không chi nhánh nào ghép đủ 1 suất -> bị chặn (FE#90)', async () => {
+      stockOf['p-com'] = [
+        { branch_id: 'br-01', available: 10 },
+        { branch_id: 'br-02', available: 0 },
+      ];
+      stockOf['p-nuoc'] = [
+        { branch_id: 'br-01', available: 0 },
+        { branch_id: 'br-02', available: 10 },
+      ];
+      await expect(service.createCombo(combo)).rejects.toThrow('Không có chi nhánh nào còn đủ tất cả món');
+    });
+
+    it('Số suất vượt tổng số combo các chi nhánh ghép được -> bị chặn; bằng thì tạo được (FE#90)', async () => {
+      // CN1: 10 cơm / 2 = 5 suất; CN2: 2 cơm / 2 = 1 suất; CN3: hết cơm = 0 suất -> tổng 6
+      stockOf['p-com'] = [
+        { branch_id: 'br-01', available: 10 },
+        { branch_id: 'br-02', available: 2 },
+        { branch_id: 'br-03', available: 0 },
+      ];
+      stockOf['p-nuoc'] = [
+        { branch_id: 'br-01', available: 20 },
+        { branch_id: 'br-02', available: 20 },
+        { branch_id: 'br-03', available: 20 },
+      ];
+      await expect(service.createCombo({ ...combo, max_quantity: 7 })).rejects.toThrow(
+        'Số suất còn mở bán (7) vượt quá số combo các chi nhánh ghép được từ tồn kho (6)',
+      );
+      await expect(service.createCombo({ ...combo, max_quantity: 6 })).resolves.toBeDefined();
+      await expect(service.createCombo({ ...combo, max_quantity: null as any })).resolves.toBeDefined();
+    });
+
+    it('Sửa combo chỉ tăng số suất: tính cả số đã bán, vượt số combo ghép được -> bị chặn (FE#90)', async () => {
+      stockOf['p-com'] = [{ branch_id: 'br-01', available: 6 }];
+      stockOf['p-nuoc'] = [{ branch_id: 'br-01', available: 10 }];
+      const existing = {
+        id: 'c-1',
+        name: 'Combo Ăn Trưa',
+        combo_price: 30000,
+        original_price: 60000,
+        max_quantity: 5,
+        sold_count: 4,
+        items: combo.items,
+      };
+      const comboRepo = (service as any).comboRepo;
+      comboRepo.findOne.mockResolvedValue({ ...existing });
+      // còn mở bán 8 − 4 = 4 > 3 suất ghép được (6 cơm / 2)
+      await expect(service.updateCombo('c-1', { max_quantity: 8 })).rejects.toThrow('Số suất còn mở bán (4)');
+      comboRepo.findOne.mockResolvedValue({ ...existing });
+      await expect(service.updateCombo('c-1', { max_quantity: 7 })).resolves.toBeDefined();
     });
   });
 
@@ -559,13 +630,16 @@ describe('DiscountService & DiscountController Unit Tests', () => {
       await expect(service.createVoucher({ ...base, discount_value: 14 })).rejects.toThrow('từ 1.000đ');
     });
 
-    it('Chặn mức giảm lớn hơn đơn tối thiểu (VD: giảm 20.000.000đ cho đơn 50.000đ, hoặc đơn 0đ)', async () => {
+    it('Chặn mức giảm lớn hơn đơn tối thiểu (VD: giảm 20.000.000đ cho đơn 50.000đ)', async () => {
       await expect(service.createVoucher({ ...base, discount_value: 20_000_000 })).rejects.toThrow(
         'không được lớn hơn đơn tối thiểu',
       );
-      await expect(service.createVoucher({ ...base, min_order_value: 0 })).rejects.toThrow(
-        'không được lớn hơn đơn tối thiểu',
-      );
+    });
+
+    it('Cho phép voucher tiền mặt khi đơn tối thiểu 0đ (không yêu cầu); số tiền giảm vẫn không vượt giá trị đơn', async () => {
+      await expect(service.createVoucher({ ...base, min_order_value: 0 })).resolves.toMatchObject({
+        min_order_value: 0,
+      });
     });
 
     it('Đơn tối thiểu phải bằng 0 hoặc từ 1.000đ; voucher % phải có giảm tối đa', async () => {

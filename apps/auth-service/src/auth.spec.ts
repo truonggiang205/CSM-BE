@@ -233,6 +233,16 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
       ).rejects.toThrow(UnauthorizedException);
     });
 
+    it('Tài khoản bị admin khoá: sai mật khẩu vẫn chỉ báo 401 (không lộ trạng thái khoá), đúng mật khẩu mới báo 403', async () => {
+      mockUsers[mockUsers.length - 1].is_locked = true;
+      await expect(
+        authService.login({ email: 'test@csm.vn', password: 'WrongPassword!' }),
+      ).rejects.toThrow(UnauthorizedException);
+      await expect(
+        authService.login({ email: 'test@csm.vn', password: 'CorrectPass123!' }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
     it('Đăng nhập email không tồn tại -> Ném UnauthorizedException (401)', async () => {
       await expect(
         authService.login({ email: 'notfound@csm.vn', password: 'CorrectPass123!' }),

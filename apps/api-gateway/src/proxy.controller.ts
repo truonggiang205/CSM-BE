@@ -177,8 +177,11 @@ export class ProxyController {
 
     // 2. Dự phòng chuyển tiếp qua service sở hữu file nếu chưa có ở đĩa local
     //    (ảnh đại diện "avatar-*" do auth-service lưu, còn lại do product-service lưu)
+    //    (ảnh minh chứng giao hàng "proof-*" do order-service lưu)
     const upstreams = safeFilename.startsWith('avatar-')
       ? [process.env.AUTH_SERVICE_URL || 'http://localhost:3001', process.env.PRODUCT_SERVICE_URL || 'http://localhost:3002']
+      : safeFilename.startsWith('proof-')
+      ? [process.env.ORDER_SERVICE_URL || 'http://localhost:3004']
       : [process.env.PRODUCT_SERVICE_URL || 'http://localhost:3002'];
     for (const baseUrl of upstreams) {
       try {
