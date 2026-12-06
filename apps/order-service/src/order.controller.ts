@@ -1027,7 +1027,6 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  @UseGuards(JwtAuthGuard)
   /**
    * Phạm vi + bộ lọc chung cho danh sách đơn quản trị và thống kê đơn:
    * quyền chi nhánh, branchId, tìm theo mã, khoảng ngày. Trạng thái do nơi gọi tự áp.
@@ -1099,6 +1098,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     return qb;
   }
 
+  @UseGuards(JwtAuthGuard)
   @Get()
   async getAllOrders(@Req() req: any, @Query() query: QueryOrderDto) {
     const page = Math.max(1, Number(query.page) || 1);
@@ -1135,6 +1135,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
    * Đếm đơn theo từng trạng thái + số đơn chưa thanh toán (UNPAID), cùng phạm vi/bộ lọc với GET /orders.
    * Dùng cho các ô thống kê ở trang Đơn hàng và Tổng quan, không phải tải hết đơn về FE để đếm.
    */
+  @UseGuards(JwtAuthGuard)
   @Get('stats')
   async getOrderStats(@Req() req: any, @Query() query: QueryOrderDto) {
     const rows: Array<{ status: string; cnt: string | number; unpaid: string | number | null }> =
