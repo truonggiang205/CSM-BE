@@ -1,31 +1,52 @@
-import { Controller, Post, Get, Body, BadRequestException, ForbiddenException, Headers } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Headers,
+  Optional,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { NotificationService } from './notification.service';
+import { OrderEventsConsumer } from './messaging/order-events.consumer';
 
 /**
- * GHI CHÚ KIẾN TRÚC (C3 Specification):
- * Dịch vụ Thông báo (Notification Service) hiện đang hoạt động theo cơ chế MÔ PHỎNG (Simulation).
- * Trong môi trường hiện tại, sự kiện được nhận qua HTTP webhook và xử lý bất đồng bộ in-memory
- * thay vì kết nối trực tiếp đến cụm RabbitMQ/Kafka thực tế nhằm tối ưu tài nguyên phát triển cục bộ.
+ * Notification Service:
+ *  - Nhận sự kiện đơn hàng qua RabbitMQ (xem OrderEventsConsumer), lưu thông báo vào MySQL (csm_notification).
+ *  - API cho người dùng xem / đánh dấu đã đọc thông báo của chính mình (x-user-id do API Gateway gắn từ JWT).
+ *  - Đăng ký nhận tin (newsletter) lưu DB, khởi động lại không mất.
  */
 @Controller('notifications')
 export class NotificationController {
-  private readonly newsletterSubscribers = new Set<string>();
+  constructor(
+    private readonly notificationService: NotificationService,
+    @Optional() private readonly consumer?: OrderEventsConsumer,
+  ) {}
+
+  private requireUser(userId?: string) {
+    if (!userId) {
+      throw new UnauthorizedException('Cần đăng nhập để xem thông báo');
+    }
+    return String(userId);
+  }
 
   @Get('health')
   getHealth() {
-    return { status: 'ok', service: 'notification-service', mode: 'simulation' };
+    return {
+      status: 'ok',
+      service: 'notification-service',
+      mode: 'rabbitmq',
+      rabbitmq: this.consumer?.isConnected() ? 'connected' : 'disconnected',
+    };
   }
 
   @Post('newsletter/subscribe')
-  subscribeNewsletter(@Body('email') email: string) {
-    const normalized = (email || '').trim().toLowerCase();
-    if (!normalized || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
-      throw new BadRequestException('Địa chỉ email không hợp lệ');
-    }
-
-    const alreadySubscribed = this.newsletterSubscribers.has(normalized);
-    this.newsletterSubscribers.add(normalized);
-    console.log(`[NotificationService] Newsletter subscribe: ${normalized} (mới: ${!alreadySubscribed})`);
-
+  async subscribeNewsletter(@Body('email') email: string) {
+    const { alreadySubscribed, email: normalized } = await this.notificationService.subscribeNewsletter(email);
     return {
       success: true,
       alreadySubscribed,
@@ -42,24 +63,34 @@ export class NotificationController {
     if (role !== 'ADMIN') {
       throw new ForbiddenException('Chỉ quản trị viên được xem danh sách email đăng ký nhận tin');
     }
-    return {
-      total: this.newsletterSubscribers.size,
-      emails: Array.from(this.newsletterSubscribers),
-    };
+    return this.notificationService.listNewsletterSubscribers();
   }
 
-  @Post('events')
-  handleEvent(@Body() body: { event: string, payload: any }) {
+  /** Thông báo của người đang đăng nhập (mới nhất trước) kèm số chưa đọc */
+  @Get('my')
+  getMyNotifications(
+    @Headers('x-user-id') userId?: string,
+    @Query('limit') limit?: string,
+    @Query('unread') unread?: string,
+  ) {
+    return this.notificationService.listForUser(this.requireUser(userId), {
+      limit: Number(limit) || undefined,
+      unreadOnly: unread === 'true' || unread === '1',
+    });
+  }
 
-    if (body.event === 'order_created') {
-      console.log(`[NotificationService] NHẬN EVENT: ${body.event}`);
-      console.log(`[NotificationService] Đang gửi Email & SMS xác nhận đơn hàng ${body.payload.orderId} cho User ${body.payload.userId}...`);
-      // Giả lập delay gửi email
-      setTimeout(() => {
-        console.log(`[NotificationService] ✅ Gửi thông báo thành công cho đơn hàng ${body.payload.orderId}!`);
-      }, 1000);
-    }
+  @Get('my/unread-count')
+  async getMyUnreadCount(@Headers('x-user-id') userId?: string) {
+    return { unread: await this.notificationService.countUnread(this.requireUser(userId)) };
+  }
 
-    return { success: true };
+  @Patch('my/read-all')
+  markAllRead(@Headers('x-user-id') userId?: string) {
+    return this.notificationService.markAllRead(this.requireUser(userId));
+  }
+
+  @Patch(':id/read')
+  markRead(@Param('id') id: string, @Headers('x-user-id') userId?: string) {
+    return this.notificationService.markRead(id, this.requireUser(userId));
   }
 }

@@ -47,6 +47,7 @@ Repo này chứa **backend** viết theo kiến trúc **microservices** bằng N
 ### Điểm kỹ thuật nổi bật
 - 🔁 **Saga Orchestration** trong `order-service`: giữ kho → giữ lượt voucher/Flash Sale/combo → tạo đơn, tự động **bù trừ (compensation)** khi một bước lỗi.
 - 🔒 **Khoá bi quan (`pessimistic_write`)** và **idempotency** khi giữ/trừ/hoàn kho và khi giữ lượt khuyến mãi, chống bán vượt tồn khi nhiều người mua cùng lúc.
+- 📨 **Kiến trúc hướng sự kiện với RabbitMQ:** `order-service` phát sự kiện `order.created` / `order.status_changed` theo mẫu **Transactional Outbox** (lưu sự kiện cùng transaction với đơn, broker sập không mất sự kiện); `notification-service` tiêu thụ qua queue durable, có **retry + Dead Letter Queue** và **chống xử lý trùng** (idempotent theo `messageId`).
 - ⏱️ Tự huỷ đơn online chưa thanh toán sau `ORDER_PAYMENT_TIMEOUT_MINUTES` phút và trả hàng về kho.
 - 🛡️ API Gateway xác thực JWT tập trung, gắn header định danh nội bộ (`x-user-id`, `x-user-role`, `x-branch-id`) và **chặn giả mạo header** từ client. Refresh token có thể thu hồi, khoá đăng nhập 5 phút sau 5 lần sai mật khẩu.
 - ✅ Các service **dừng ngay khi khởi động (fail-fast)** nếu thiếu biến môi trường bắt buộc hoặc secret ngắn hơn 32 ký tự.
@@ -68,11 +69,17 @@ Repo này chứa **backend** viết theo kiến trúc **microservices** bằng N
    ├── inventory-service    (3003) ── csm_inventory  Chi nhánh, tồn kho, sổ kho, Saga kho
    ├── order-service        (3004) ── csm_order      Đặt hàng (Saga), trạng thái đơn, đánh giá, cài đặt
    ├── payment-service      (3005)                   Mô phỏng cổng MoMo / ATM / VNPay
-   ├── notification-service (3006)                   Mô phỏng thông báo, đăng ký nhận tin
+   ├── notification-service (3006) ── csm_notification  Thông báo trong ứng dụng, đăng ký nhận tin
    └── discount-service     (3007) ── csm_discount   Voucher, Flash Sale, combo, vòng quay
                            │
                            ▼
               [ MySQL 8 (3306), mỗi service một schema ]
+
+ Sự kiện bất đồng bộ (RabbitMQ, cổng 5672):
+   order-service ──(outbox_events)──► exchange "csm.events" (topic)
+                                         └─ order.* ──► queue notification.order-events ──► notification-service
+                                                          ├─ lỗi tạm thời ─► .retry (chờ 10s rồi quay lại, tối đa 5 lần)
+                                                          └─ lỗi vĩnh viễn / quá số lần ─► .dlq
 ```
 
 | Service | Cổng | Database | Vai trò |
@@ -83,10 +90,25 @@ Repo này chứa **backend** viết theo kiến trúc **microservices** bằng N
 | `inventory-service` | 3003 | `csm_inventory` | Chi nhánh (tìm gần nhất), tồn kho, nhập kho, `reserve-stock` / `confirm-deduct` / `release-stock` / `return-stock`. |
 | `order-service` | 3004 | `csm_order` | Điều phối Saga đặt hàng, máy trạng thái đơn, ảnh minh chứng, thống kê, đánh giá, cài đặt cửa hàng. |
 | `payment-service` | 3005 | (không có) | Mô phỏng thanh toán online bằng token JWT ký số hạn 10 phút, có idempotency. |
-| `notification-service` | 3006 | (không có) | Nhận sự kiện đơn hàng qua webhook, đăng ký nhận bản tin (xử lý in-memory). |
+| `notification-service` | 3006 | `csm_notification` | Consumer RabbitMQ: nhận sự kiện đơn hàng, lưu thông báo cho khách (xem, đánh dấu đã đọc); lưu email đăng ký nhận tin. |
 | `discount-service` | 3007 | `csm_discount` | Voucher, Flash Sale, combo, vòng quay; `claim` / `release` lượt dùng trong Saga. |
 
-Giao tiếp giữa các service là **HTTP nội bộ** có kèm `INTERNAL_SECRET`. Mỗi service sở hữu schema riêng và tự chạy **TypeORM migration** khi khởi động (`DB_SYNC=false`).
+Mỗi service sở hữu schema riêng và tự chạy **TypeORM migration** khi khởi động (`DB_SYNC=false`).
+
+### Giao tiếp giữa các service
+
+| Kiểu | Dùng cho | Lý do |
+| :--- | :--- | :--- |
+| **HTTP đồng bộ** (kèm `INTERNAL_SECRET`) | Saga đặt hàng: giữ/trừ/hoàn kho, giữ/hoàn voucher, Flash Sale, combo, lấy link thanh toán, callback thanh toán | Bước sau cần **kết quả ngay** để quyết định đi tiếp hay bù trừ (rollback). |
+| **RabbitMQ bất đồng bộ** | Sự kiện đơn hàng → thông báo cho khách | Không cần chờ; notification chậm hoặc tạm tắt thì đặt hàng vẫn chạy, sự kiện chờ trong queue. |
+
+**Đảm bảo khi gửi sự kiện:**
+1. `order-service` ghi đơn hàng và dòng `outbox_events` trong **cùng một transaction**, relay đẩy sang RabbitMQ bằng **confirm channel**, message `persistent`. Broker xác nhận mới đánh dấu `SENT`; RabbitMQ sập thì sự kiện nằm chờ trong DB và tự gửi khi kết nối lại (`GET /orders/health` hiện số sự kiện còn chờ).
+2. `notification-service` **ack thủ công** sau khi đã lưu MySQL (at-least-once). Lỗi tạm thời → queue `.retry` (TTL `RABBITMQ_RETRY_DELAY_MS`) rồi quay lại, tối đa `RABBITMQ_MAX_RETRIES` lần; JSON hỏng / thiếu dữ liệu / quá số lần → `.dlq` để kiểm tra tay.
+3. Cột `notifications.event_id` **UNIQUE** (= `messageId`), nên một sự kiện nhận lại nhiều lần chỉ tạo **một** thông báo.
+4. Cả hai service kết nối lại tự động (backoff mũ) khi mất kết nối broker.
+
+**Service discovery:** các service tìm nhau bằng **DNS nội bộ của Docker Compose** (tên service trên mạng `csm-network`, ví dụ `http://order-service:3004`, `amqp://…@rabbitmq:5672`), cấu hình qua biến `*_SERVICE_URL`. Ở quy mô một máy chủ của đồ án, cách này đủ dùng nên không thêm Consul/Eureka.
 
 ---
 
@@ -96,6 +118,7 @@ Giao tiếp giữa các service là **HTTP nội bộ** có kèm `INTERNAL_SECRE
 | :--- | :--- |
 | Ngôn ngữ, framework | TypeScript 5, Node.js 22, **NestJS 10** |
 | Cơ sở dữ liệu | **MySQL 8**, TypeORM 0.3 (migration), mysql2 |
+| Message broker | **RabbitMQ 4** (amqplib, tự kết nối lại), Transactional Outbox, retry + DLQ |
 | Bảo mật | JWT (`@nestjs/jwt`), bcryptjs, class-validator |
 | Email | Nodemailer (SMTP, ví dụ Gmail App Password) |
 | Tài liệu API | Swagger / OpenAPI 3 (`@nestjs/swagger`) |
@@ -138,21 +161,23 @@ npm run env:check
 ### 4.3. Cách 1: Chạy toàn bộ bằng Docker Compose (khuyến nghị khi demo)
 
 ```bash
-docker compose up -d --build     # MySQL + 8 service backend + frontend
+docker compose up -d --build     # MySQL + RabbitMQ + 8 service backend + frontend
 docker compose ps                # chờ tất cả chuyển sang "healthy"
 ```
 
+> 🐇 Trang quản trị RabbitMQ: http://localhost:15672 (tài khoản `RABBITMQ_USER` / `RABBITMQ_PASSWORD` trong `.env`). Cổng 5672/15672 chỉ mở ở `127.0.0.1`; trên VPS dùng SSH tunnel `ssh -L 15672:localhost:15672 <vps>` để xem. RabbitMQ được giới hạn ~256MB RAM (`infrastructure/docker/rabbitmq/rabbitmq.conf`), lúc rảnh dùng khoảng 90–150MB.
+>
 > 💡 Máy yếu hoặc Windows: đặt `COMPOSE_PARALLEL_LIMIT=1` trước khi build để Docker build lần lượt từng service (PowerShell: `$env:COMPOSE_PARALLEL_LIMIT=1`).
 
 ### 4.4. Cách 2: Chạy chế độ dev (sửa code thấy ngay)
 
 ```bash
-docker compose up -d mysql                 # chỉ chạy MySQL bằng Docker
+docker compose up -d mysql rabbitmq        # chỉ chạy MySQL + RabbitMQ bằng Docker
 npm run start:all                          # gateway, auth, product, inventory, order, payment, notification
 cd apps/discount-service && npm run start:dev   # discount-service chạy ở cửa sổ khác
 ```
 
-Frontend chạy riêng trong repo CSM-FE bằng `npm run dev`. Khi chạy ngoài Docker, các `*_DB_URL` trong `.env` phải trỏ tới `localhost:3306`.
+Frontend chạy riêng trong repo CSM-FE bằng `npm run dev`. Khi chạy ngoài Docker, các `*_DB_URL` trong `.env` phải trỏ tới `localhost:3306` và `RABBITMQ_URL` trỏ tới `localhost:5672`. Để trống `RABBITMQ_URL` thì vẫn chạy được: sự kiện đơn hàng nằm chờ ở bảng `outbox_events`, khách chưa nhận thông báo cho tới khi có RabbitMQ.
 
 ### 4.5. Nạp dữ liệu mẫu (seed)
 
@@ -256,17 +281,17 @@ CSM-BE/
 │   ├── auth-service/             # auth.controller/service, entities, migrations, seed.ts
 │   ├── product-service/          # product.controller, storefront/, entities, migrations
 │   ├── inventory-service/        # inventory + branch controller, Saga kho, migrations
-│   ├── order-service/            # order.controller (Saga), settings/, proof-file, migrations
+│   ├── order-service/            # order.controller (Saga), messaging/ (outbox), settings/, migrations
 │   ├── payment-service/          # payment.controller (mô phỏng)
-│   ├── notification-service/     # notification.controller (mô phỏng)
+│   ├── notification-service/     # consumer RabbitMQ (messaging/), thông báo + newsletter, migrations
 │   └── discount-service/         # voucher, flash sale, combo, spin wheel, migrations
 ├── libs/
-│   ├── config/                   # Kiểm tra biến môi trường, tin cậy header định danh từ gateway
+│   ├── config/                   # Kiểm tra biến môi trường, header định danh từ gateway, cấu hình RabbitMQ
 │   └── database/                 # Migration dùng chung
-├── infrastructure/docker/mysql/  # init.sql tạo các schema csm_*
+├── infrastructure/docker/        # mysql/init.sql tạo các schema csm_*, rabbitmq/rabbitmq.conf (giới hạn RAM)
 ├── scripts/                      # env-init/env-check, seed, test E2E, benchmark, k6
 ├── docs/                         # Tài liệu API, phân quyền, coding convention, benchmark, kịch bản demo
-├── docker-compose.yml            # MySQL + 8 service + frontend
+├── docker-compose.yml            # MySQL + RabbitMQ + 8 service + frontend
 ├── .env.example                  # Mẫu biến môi trường local
 ├── .env.cloud.example            # Mẫu biến môi trường khi dùng MySQL cloud (SSL)
 ├── jest.config.js
@@ -284,7 +309,8 @@ Danh sách đầy đủ kèm chú thích nằm trong [`.env.example`](.env.examp
 | Nhóm | Biến |
 | :--- | :--- |
 | Chung | `NODE_ENV`, `PORT`, `AUTH_PORT` … `DISCOUNT_PORT`, `UPLOAD_DIR` |
-| MySQL | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `AUTH_DB_URL`, `PRODUCT_DB_URL`, `INVENTORY_DB_URL`, `ORDER_DB_URL`, `DISCOUNT_DB_URL` |
+| MySQL | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `AUTH_DB_URL`, `PRODUCT_DB_URL`, `INVENTORY_DB_URL`, `ORDER_DB_URL`, `DISCOUNT_DB_URL`, `NOTIFICATION_DB_URL` |
+| RabbitMQ | `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `RABBITMQ_URL`, `RABBITMQ_PORT`, `RABBITMQ_MANAGEMENT_PORT`, `RABBITMQ_PREFETCH`, `RABBITMQ_RETRY_DELAY_MS`, `RABBITMQ_MAX_RETRIES`, `OUTBOX_RELAY_INTERVAL_MS` |
 | Bảo mật (≥ 32 ký tự) | `JWT_SECRET`, `JWT_REFRESH_SECRET`, `INTERNAL_SECRET`, `PAYMENT_SIMULATION_SECRET` |
 | URL | `*_SERVICE_URL`, `PUBLIC_GATEWAY_URL`, `API_GATEWAY_URL`, `FRONTEND_URL`, `CORS_ORIGINS` |
 | Đơn hàng | `ORDER_PAYMENT_TIMEOUT_MINUTES`, `ORDER_EXPIRY_JOB` |
@@ -294,15 +320,16 @@ Danh sách đầy đủ kèm chú thích nằm trong [`.env.example`](.env.examp
 
 **Đổi secret:** sinh chuỗi mới bằng `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`, cập nhật `.env`, rồi `docker compose up -d --force-recreate`. Đổi `JWT_SECRET` làm mọi phiên đăng nhập cũ hết hiệu lực.
 
-**Lưu ý volume MySQL:** `MYSQL_ROOT_PASSWORD` và `init.sql` chỉ có tác dụng ở lần đầu tạo volume `mysql_data`. Với dữ liệu demo, cách nhanh nhất để làm lại từ đầu là `docker compose down -v && docker compose up -d --build` rồi `npm run seed`.
+**Lưu ý volume MySQL:** `MYSQL_ROOT_PASSWORD` và `init.sql` chỉ có tác dụng ở lần đầu tạo volume `mysql_data`. Riêng database `csm_notification` (mới thêm) được `notification-service` tự tạo nếu chưa có, nên volume cũ vẫn chạy bình thường. Tương tự, `RABBITMQ_USER` / `RABBITMQ_PASSWORD` chỉ áp dụng lúc tạo volume `rabbitmq_data` lần đầu. Với dữ liệu demo, cách nhanh nhất để làm lại từ đầu là `docker compose down -v && docker compose up -d --build` rồi `npm run seed`.
 
 ---
 
 ## ⚠️ 10. Hạn chế đã biết
 
 - **Thanh toán online là mô phỏng:** `payment-service` cấp token ký số hạn 10 phút thay cho cổng MoMo/VNPay thật. Khi lên production cần đặt `PAYMENT_SIMULATION=false` và tích hợp IPN/webhook chính thức.
-- **Thông báo là mô phỏng:** `notification-service` xử lý sự kiện in-memory thay vì dùng message broker (RabbitMQ/Kafka), danh sách đăng ký nhận tin mất khi khởi động lại.
-- Các service gọi nhau bằng HTTP đồng bộ; chưa có service discovery hay message queue.
+- **Thông báo mới ở trong ứng dụng:** sự kiện đơn hàng đã đi qua RabbitMQ và được lưu MySQL, nhưng chưa gửi email/SMS/push cho từng trạng thái đơn (email hiện chỉ dùng cho OTP).
+- **RabbitMQ chạy một node:** đủ cho một máy chủ của đồ án; chưa dựng cụm (cluster / quorum queue) để chịu lỗi khi cả máy chủ hỏng.
+- **Saga đặt hàng vẫn dùng HTTP đồng bộ** (có chủ đích, xem mục 2). Service discovery dựa vào DNS của Docker Compose, chưa có registry riêng (Consul/Eureka) cho triển khai nhiều máy.
 
 ---
 

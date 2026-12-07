@@ -23,3 +23,40 @@ export declare const GATEWAY_AUTH_HEADER: string;
 
 /** Middleware Express: chỉ tin header x-user-* khi đến từ API Gateway hoặc service nội bộ */
 export declare function trustGatewayIdentityHeaders(): (req: any, res: any, next: () => void) => void;
+
+// ===== RabbitMQ (libs/config/messaging.js) =====
+export declare const EVENTS_EXCHANGE: string;
+export declare const EVENT_TYPES: {
+  ORDER_CREATED: 'order.created';
+  ORDER_STATUS_CHANGED: 'order.status_changed';
+};
+export declare const NOTIFICATION_QUEUE: string;
+export declare const NOTIFICATION_RETRY_QUEUE: string;
+export declare const NOTIFICATION_DLQ: string;
+export declare const RETRY_COUNT_HEADER: string;
+
+export interface RabbitConfig {
+  /** Rỗng = tắt messaging */
+  url: string;
+  prefetch: number;
+  retryDelayMs: number;
+  maxRetries: number;
+}
+
+export declare function getRabbitConfig(env?: Record<string, string | undefined>): RabbitConfig;
+export declare function maskAmqpUrl(url: string): string;
+
+export interface ConnectRabbitOptions {
+  url: string;
+  name: string;
+  /** Gọi sau mỗi lần (re)connect để khai báo lại channel / topology / consumer */
+  setup: (model: any) => Promise<void>;
+  logger?: Pick<Console, 'log' | 'warn' | 'error'>;
+}
+
+export declare function connectRabbit(options: ConnectRabbitOptions): Promise<any>;
+export declare function assertEventsExchange(channel: any): Promise<void>;
+export declare function assertNotificationTopology(
+  channel: any,
+  options?: { retryDelayMs?: number },
+): Promise<void>;
