@@ -22,7 +22,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan, Not, In } from 'typeorm';
 import { randomUUID } from 'crypto';
 import axios from 'axios';
-import { requireEnv } from '@csm/config';
+import { EVENT_TYPES, requireEnv } from '@csm/config';
+import { OrderEventsService } from './messaging/order-events.service';
 import { Order, OrderStatus } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderReview } from './entities/order-review.entity';
@@ -42,7 +43,6 @@ import { QueryOrderDto, QueryMyOrderDto } from './dto/query-order.dto';
 const INVENTORY_SERVICE_URL = process.env.INVENTORY_SERVICE_URL || 'http://localhost:3003';
 const PRODUCT_SERVICE_URL = process.env.PRODUCT_SERVICE_URL || 'http://localhost:3002';
 const PAYMENT_SERVICE_URL = process.env.PAYMENT_SERVICE_URL || 'http://localhost:3005';
-const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL || 'http://localhost:3006';
 const DISCOUNT_SERVICE_URL = process.env.DISCOUNT_SERVICE_URL || 'http://localhost:3007';
 
 /** Số phút tối đa chờ khách thanh toán online trước khi hệ thống tự huỷ đơn và trả hàng đang giữ về kho. */
@@ -75,6 +75,8 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     private readonly orderReviewRepository?: Repository<OrderReview>,
     @Optional()
     private readonly storeSettings?: StoreSettingsService,
+    @Optional()
+    private readonly orderEvents?: OrderEventsService,
   ) {}
 
   /** Cấu hình cửa hàng hiện hành (không có service, vd. unit test cũ, thì dùng mặc định). */
@@ -144,8 +146,15 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
   }
 
   @Get('health')
-  getHealth() {
-    return { status: 'ok', service: 'order-service' };
+  async getHealth() {
+    // Healthcheck không phụ thuộc RabbitMQ: broker tạm sập thì đơn vẫn đặt được, sự kiện chờ trong outbox
+    const messaging = this.orderEvents
+      ? {
+          rabbitmq: this.orderEvents.isConnected() ? 'connected' : 'disconnected',
+          pendingEvents: await this.orderEvents.countPending().catch(() => null),
+        }
+      : undefined;
+    return { status: 'ok', service: 'order-service', messaging };
   }
 
   @UseGuards(JwtAuthGuard)
@@ -693,16 +702,9 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    // --- BƯỚC 4: BẮN EVENT NOTIFICATION ---
-    axios.post(`${NOTIFICATION_SERVICE_URL}/notifications/events`, {
-      event: 'order_created',
-      payload: {
-        orderId: savedOrder.id,
-        userId: userId,
-        totalAmount: totalAmount,
-        status: savedOrder.status
-      }
-    }).catch(e => console.error('[OrderService] Không gửi được event qua MQ giả lập (Notification)'));
+    // --- BƯỚC 4: PHÁT SỰ KIỆN order.created QUA RABBITMQ (outbox, bất đồng bộ) ---
+    // notification-service nhận sự kiện từ queue; không chờ, không ảnh hưởng kết quả đặt hàng
+    await this.orderEvents?.recordOrderEvent(savedOrder, EVENT_TYPES.ORDER_CREATED);
 
     // --- HOÀN TẤT ---
     return {
@@ -977,6 +979,10 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     const field = timestampField[newStatus];
     if (field) {
       (order as any)[field] = now;
+    }
+    // Lưu trạng thái mới + sự kiện order.status_changed trong cùng transaction (Transactional Outbox)
+    if (this.orderEvents) {
+      return this.orderEvents.saveOrderWithEvent(order, EVENT_TYPES.ORDER_STATUS_CHANGED, { oldStatus });
     }
     return await this.orderRepository.save(order);
   }

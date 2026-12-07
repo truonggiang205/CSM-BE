@@ -48,6 +48,7 @@ function main() {
   const internalSecret = randomHex64();
   const paymentSimSecret = randomHex64();
   const seedPassword = randomPassword('CsmDemo@');
+  const rabbitPass = randomHex64().slice(0, 32);
 
   const generatedKeys = [];
   const raw = fs.readFileSync(examplePath, 'utf8');
@@ -91,6 +92,14 @@ function main() {
     if (key === 'SEED_PASSWORD') {
       generatedKeys.push(key);
       return `${key}="${seedPassword}"`;
+    }
+    if (key === 'RABBITMQ_PASSWORD') {
+      generatedKeys.push(key);
+      return `${key}="${rabbitPass}"`;
+    }
+    if (key === 'RABBITMQ_URL' && val.includes('CHANGE_ME_RABBITMQ_PASSWORD')) {
+      generatedKeys.push(key);
+      return `${key}=${val.replace('CHANGE_ME_RABBITMQ_PASSWORD', rabbitPass)}`;
     }
     if (key.endsWith('_DB_URL') && val.includes('CHANGE_ME_MYSQL_PASSWORD_MIN_16_CHARS')) {
       generatedKeys.push(key);

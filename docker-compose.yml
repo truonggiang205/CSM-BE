@@ -5,6 +5,8 @@ networks:
 volumes:
   mysql_data:
     driver: local
+  rabbitmq_data:
+    driver: local
   product_uploads:
     driver: local
 
@@ -31,6 +33,36 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  # ==========================================
+  # 1b. MESSAGE BROKER (RabbitMQ - sự kiện bất đồng bộ order -> notification)
+  # Cấu hình gọn cho VPS RAM nhỏ: ngưỡng bộ nhớ 256MB, 1 scheduler Erlang.
+  # Trang quản trị http://127.0.0.1:15672 chỉ mở trên máy chủ (dùng SSH tunnel nếu cần xem từ xa).
+  # ==========================================
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    container_name: csm-rabbitmq
+    hostname: csm-rabbitmq
+    restart: always
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-csm}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Vui lòng cấu hình RABBITMQ_PASSWORD trong .env}
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 1:1 +sbwt none +sbwtdcpu none +sbwtdio none"
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ./infrastructure/docker/rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-csm.conf:ro
+    mem_limit: 384m
+    networks:
+      - csm-network
+    healthcheck:
+      test: [ "CMD", "rabbitmq-diagnostics", "-q", "ping" ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
 
   # ==========================================
   # 2. AUTH SERVICE (Port 3001)
@@ -162,9 +194,11 @@ services:
       INVENTORY_SERVICE_URL: http://inventory-service:${INVENTORY_PORT:-3003}
       PRODUCT_SERVICE_URL: http://product-service:${PRODUCT_PORT:-3002}
       PAYMENT_SERVICE_URL: http://payment-service:${PAYMENT_PORT:-3005}
-      NOTIFICATION_SERVICE_URL: http://notification-service:${NOTIFICATION_PORT:-3006}
       DISCOUNT_SERVICE_URL: http://discount-service:${DISCOUNT_PORT:-3007}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
+      # Sự kiện order.created / order.status_changed gửi qua RabbitMQ (Transactional Outbox)
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-csm}:${RABBITMQ_PASSWORD:?Vui lòng cấu hình RABBITMQ_PASSWORD trong .env}@rabbitmq:5672
+      OUTBOX_RELAY_INTERVAL_MS: ${OUTBOX_RELAY_INTERVAL_MS:-5000}
       ORDER_PAYMENT_TIMEOUT_MINUTES: ${ORDER_PAYMENT_TIMEOUT_MINUTES:-15}
       # Ảnh minh chứng đóng gói / giao hàng lưu chung volume để api-gateway phục vụ trực tiếp
       UPLOAD_DIR: /app/uploads
@@ -179,6 +213,8 @@ services:
         condition: service_healthy
       product-service:
         condition: service_healthy
+      rabbitmq:
+        condition: service_started
     networks:
       - csm-network
     healthcheck:
@@ -220,7 +256,7 @@ services:
       start_period: 10s
 
   # ==========================================
-  # 7. NOTIFICATION SERVICE (Port 3006 - Mô phỏng)
+  # 7. NOTIFICATION SERVICE (Port 3006 - consumer RabbitMQ, lưu thông báo vào csm_notification)
   # ==========================================
   notification-service:
     build:
@@ -232,9 +268,20 @@ services:
       PORT: ${NOTIFICATION_PORT:-3006}
       NOTIFICATION_PORT: ${NOTIFICATION_PORT:-3006}
       NODE_ENV: ${NODE_ENV:-development}
+      DB_SYNC: ${DB_SYNC:-false}
+      NOTIFICATION_DB_URL: mysql://${MYSQL_USER:-root}:${MYSQL_PASSWORD:?Vui lòng cấu hình MYSQL_PASSWORD trong .env}@${MYSQL_HOST:-mysql}:${MYSQL_PORT:-3306}/csm_notification
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-csm}:${RABBITMQ_PASSWORD:?Vui lòng cấu hình RABBITMQ_PASSWORD trong .env}@rabbitmq:5672
+      RABBITMQ_PREFETCH: ${RABBITMQ_PREFETCH:-10}
+      RABBITMQ_RETRY_DELAY_MS: ${RABBITMQ_RETRY_DELAY_MS:-10000}
+      RABBITMQ_MAX_RETRIES: ${RABBITMQ_MAX_RETRIES:-5}
     ports:
       - "${NOTIFICATION_PORT:-3006}:${NOTIFICATION_PORT:-3006}"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_started
     networks:
       - csm-network
     healthcheck:
