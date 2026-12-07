@@ -1,186 +1,320 @@
-# Hệ Thống Microservices CSM (Convenience Store Management)
+# 🏪 CSM-BE: Backend hệ thống quản lý chuỗi cửa hàng tiện lợi
 
-Hệ thống Backend Microservices phục vụ chuỗi cửa hàng tiện lợi CSM được xây dựng trên nền tảng **NestJS**, **TypeORM**, **MySQL**, **Docker Compose** và **React Frontend**.
+> **CSM (Convenience Store Management)** là đồ án tốt nghiệp (Tiểu luận chuyên ngành) của **Nhóm 04**.
+> Hệ thống mô phỏng một chuỗi cửa hàng tiện lợi tại TP.HCM theo mô hình **O2O (Online to Offline)**: khách đặt hàng trên web, hệ thống chọn chi nhánh gần nhất còn hàng, nhân viên chi nhánh xác nhận, đóng gói và giao.
 
----
+Repo này chứa **backend** viết theo kiến trúc **microservices** bằng NestJS. Giao diện web nằm ở repo **[CSM-FE](https://github.com/truonggiang205/CSM-FE)**.
 
-## 🏗️ 1. Kiến Trúc Hệ Thống (Architecture)
-
-Hệ thống được thiết kế theo kiến trúc Microservices phân tán gồm 8 dịch vụ backend, 1 cổng kết nối tập trung, cơ sở dữ liệu đa schema MySQL và ứng dụng web frontend:
-
-```
-[ Khách hàng / Quản trị viên ]
-             │
-             ▼
-   [ Frontend (Port 3000) ]
-             │
-             ▼
-[ API Gateway (Port 8000) - Định tuyến, Xác thực JWT, Chống Spoofing, Swagger Docs ]
-   ├── Auth Service (Port 3001)           -> csm_auth (RBAC, JWT Access & Refresh, bcryptjs)
-   ├── Product Service (Port 3002)        -> csm_product (Catalog, Categories, Products)
-   ├── Inventory Service (Port 3003)      -> csm_inventory (Branches, GPS Haversine, Pessimistic Stock, Saga)
-   ├── Order Service (Port 3004)          -> csm_order (Saga Orchestration, State Machine, Phân quyền đơn)
-   ├── Payment Service (Port 3005)        -> Mô phỏng cổng thanh toán (MoMo, ATM VNPay, JWT signed)
-   ├── Notification Service (Port 3006)   -> Mô phỏng gửi email / SMS / Push in-memory
-   └── Discount Service (Port 3007)       -> csm_discount (CRUD Voucher, Validate, Claim/Release Saga, Pessimistic Lock)
-```
-
-### Chi tiết các dịch vụ:
-1. **API Gateway (Port 8000):** Cổng giao tiếp trung tâm duy nhất mở ra bên ngoài. Chịu trách nhiệm reverse-proxy, xác thực JWT tập trung, gán headers định danh nội bộ (`x-user-id`, `x-user-role`, `x-branch-id`), ngăn chặn header spoofing từ client và tích hợp tài liệu **Swagger UI**.
-2. **Auth Service (Port 3001):** Quản lý tài khoản, phân quyền RBAC (`ADMIN`, `BRANCH_MANAGER`, `STAFF`, `CUSTOMER`), cấp phát Access Token (15m) & Refresh Token (7d) an toàn. Sử dụng thư viện `bcryptjs` thuần JavaScript giúp tối ưu tốc độ build Docker và tương thích ngược với hash `$2b$`.
-3. **Product Service (Port 3002):** Quản lý danh mục sản phẩm (Category) và danh mục hàng hoá (Product Catalog).
-4. **Inventory Service (Port 3003):** Quản lý mạng lưới chi nhánh cửa hàng (tính khoảng cách GPS theo công thức Haversine, xoá mềm an toàn từ chối 409 nếu còn kho/đơn hàng), quản lý tồn kho đa chi nhánh và sổ biến động kho (`StockTransaction`). Thực thi các bước Saga kho hàng: Giữ kho (`reserve-stock`), trừ kho (`confirm-deduct`), hoàn kho (`release-stock`) với cơ chế Idempotency & khóa bi quan (`pessimistic_write`).
-5. **Order Service (Port 3004):** Điều phối đặt hàng (Saga Orchestration với cơ chế bù trừ tự động), quản lý máy trạng thái đơn hàng (`PENDING` -> `CONFIRMED` -> `PAID` -> `DELIVERING` -> `SHIPPED` / `CANCELLED`), truy vấn và lọc đơn hàng đa tiêu chí theo phân quyền chi nhánh.
-6. **Payment Service (Port 3005 - Mô phỏng):** Mô phỏng cổng thanh toán trực tuyến bảo mật (MoMo, ATM VNPay), cấp token ký số JWT thời hạn 10 phút, hỗ trợ Idempotency khi thanh toán lặp lại.
-7. **Notification Service (Port 3006 - Mô phỏng):** Nhận webhook sự kiện (`order_created`, trạng thái thanh toán) và xử lý in-memory.
-8. **Discount Service (Port 3007):** Quản lý mã giảm giá / khuyến mãi (`Voucher`), kiểm tra điều kiện áp dụng phía máy chủ, xác thực giới hạn lượt dùng toàn hệ thống và theo người dùng, tham gia chuỗi Saga đặt hàng với cơ chế giữ lượt (`claim`) và hoàn lượt (`release`) bằng khóa bi quan chống tranh chấp tài nguyên.
-9. **Frontend (Port 3000):** Ứng dụng Web SPA xây dựng bằng React 18, Vite, TailwindCSS, Zustand và Radix UI.
+[![CI Backend](https://github.com/truonggiang205/CSM-BE/actions/workflows/ci.yml/badge.svg)](https://github.com/truonggiang205/CSM-BE/actions/workflows/ci.yml)
 
 ---
 
-## ⚡ 2. Khởi Chạy Toàn Hệ Thống Bằng Một Lệnh (Single-Command Docker Compose)
+## 📑 Mục lục
 
-Toàn bộ hệ thống (gồm MySQL, 7 Microservices Backend và Frontend) được cấu hình khởi chạy hoàn toàn tự động bằng một lệnh duy nhất:
+1. [Tính năng chính](#-1-tính-năng-chính)
+2. [Kiến trúc hệ thống](#️-2-kiến-trúc-hệ-thống)
+3. [Công nghệ sử dụng](#-3-công-nghệ-sử-dụng)
+4. [Cài đặt và chạy](#-4-cài-đặt-và-chạy)
+5. [Tài khoản demo](#-5-tài-khoản-demo)
+6. [Tài liệu API](#-6-tài-liệu-api)
+7. [Kiểm thử, lint và CI](#-7-kiểm-thử-lint-và-ci)
+8. [Cấu trúc thư mục](#-8-cấu-trúc-thư-mục)
+9. [Biến môi trường](#-9-biến-môi-trường)
+10. [Hạn chế đã biết](#️-10-hạn-chế-đã-biết)
+11. [Tài liệu liên quan](#-11-tài-liệu-liên-quan)
 
-### Bước 1: Tạo file cấu hình môi trường
+---
+
+## ✨ 1. Tính năng chính
+
+### Khách hàng
+- Đăng ký tài khoản có **xác thực email bằng mã OTP 6 số**, đăng nhập, quên mật khẩu qua OTP, cập nhật hồ sơ và ảnh đại diện.
+- Xem danh mục và chi tiết sản phẩm, tìm kiếm, lọc, lưu sản phẩm yêu thích (wishlist).
+- **Chọn chi nhánh gần nhất** theo toạ độ GPS (công thức Haversine) và xem tồn kho của từng chi nhánh.
+- Đặt hàng với các phương thức **COD, MoMo, ATM/VNPay** (cổng online được mô phỏng).
+- Áp **voucher**, mua **Flash Sale (Giờ Vàng)**, mua **combo**, vòng quay may mắn.
+- Theo dõi đơn hàng của mình, huỷ đơn chưa thanh toán, đánh giá đơn đã nhận.
+
+### Nhân viên, quản lý chi nhánh, quản trị viên
+- Phân quyền **RBAC** với 4 vai trò: `ADMIN`, `BRANCH_MANAGER`, `STAFF`, `CUSTOMER`. Quản lý và nhân viên bị khoá vào chi nhánh của mình.
+- Xử lý đơn theo máy trạng thái `PENDING → CONFIRMED → PAID → DELIVERING → SHIPPED` (hoặc `CANCELLED`), bắt buộc **ảnh minh chứng** khi đóng gói và khi giao.
+- Quản lý tồn kho đa chi nhánh, nhập kho, cảnh báo sắp hết hàng, **sổ biến động kho** (nhập, giữ chỗ, trừ, hoàn).
+- Quản lý sản phẩm, danh mục, chi nhánh, người dùng (khoá/mở khoá tài khoản).
+- Quản lý khuyến mãi: voucher, Flash Sale và combo có **suất theo từng chi nhánh**.
+- Tuỳ biến trang chủ (banner, popup, thanh thông báo, khu "CSM chọn", bố cục trang chủ) và cài đặt cửa hàng (phí ship, mốc freeship, hotline, phương thức thanh toán).
+- Dashboard vận hành và biểu đồ doanh thu.
+
+### Điểm kỹ thuật nổi bật
+- 🔁 **Saga Orchestration** trong `order-service`: giữ kho → giữ lượt voucher/Flash Sale/combo → tạo đơn, tự động **bù trừ (compensation)** khi một bước lỗi.
+- 🔒 **Khoá bi quan (`pessimistic_write`)** và **idempotency** khi giữ/trừ/hoàn kho và khi giữ lượt khuyến mãi, chống bán vượt tồn khi nhiều người mua cùng lúc.
+- ⏱️ Tự huỷ đơn online chưa thanh toán sau `ORDER_PAYMENT_TIMEOUT_MINUTES` phút và trả hàng về kho.
+- 🛡️ API Gateway xác thực JWT tập trung, gắn header định danh nội bộ (`x-user-id`, `x-user-role`, `x-branch-id`) và **chặn giả mạo header** từ client. Refresh token có thể thu hồi, khoá đăng nhập 5 phút sau 5 lần sai mật khẩu.
+- ✅ Các service **dừng ngay khi khởi động (fail-fast)** nếu thiếu biến môi trường bắt buộc hoặc secret ngắn hơn 32 ký tự.
+
+---
+
+## 🏗️ 2. Kiến trúc hệ thống
+
+```
+          [ Khách hàng / Nhân viên / Quản trị viên ]
+                           │
+                           ▼
+              [ Frontend CSM-FE (cổng 3000) ]
+                           │  REST /api/v1
+                           ▼
+ [ API Gateway (8000): định tuyến, xác thực JWT, chống giả mạo header, Swagger ]
+   ├── auth-service         (3001) ── csm_auth       Tài khoản, JWT, OTP email, RBAC
+   ├── product-service      (3002) ── csm_product    Sản phẩm, danh mục, wishlist, storefront
+   ├── inventory-service    (3003) ── csm_inventory  Chi nhánh, tồn kho, sổ kho, Saga kho
+   ├── order-service        (3004) ── csm_order      Đặt hàng (Saga), trạng thái đơn, đánh giá, cài đặt
+   ├── payment-service      (3005)                   Mô phỏng cổng MoMo / ATM / VNPay
+   ├── notification-service (3006)                   Mô phỏng thông báo, đăng ký nhận tin
+   └── discount-service     (3007) ── csm_discount   Voucher, Flash Sale, combo, vòng quay
+                           │
+                           ▼
+              [ MySQL 8 (3306), mỗi service một schema ]
+```
+
+| Service | Cổng | Database | Vai trò |
+| :--- | :---: | :--- | :--- |
+| `api-gateway` | 8000 | (không có) | Cổng duy nhất mở ra ngoài: reverse proxy, xác thực JWT, Swagger UI, phục vụ file ảnh upload. |
+| `auth-service` | 3001 | `csm_auth` | Đăng ký (OTP email), đăng nhập, refresh/logout, quên mật khẩu, hồ sơ, avatar, quản lý người dùng. |
+| `product-service` | 3002 | `csm_product` | Sản phẩm, danh mục, ảnh, wishlist; storefront (banner, thông báo, section, bố cục trang chủ). |
+| `inventory-service` | 3003 | `csm_inventory` | Chi nhánh (tìm gần nhất), tồn kho, nhập kho, `reserve-stock` / `confirm-deduct` / `release-stock` / `return-stock`. |
+| `order-service` | 3004 | `csm_order` | Điều phối Saga đặt hàng, máy trạng thái đơn, ảnh minh chứng, thống kê, đánh giá, cài đặt cửa hàng. |
+| `payment-service` | 3005 | (không có) | Mô phỏng thanh toán online bằng token JWT ký số hạn 10 phút, có idempotency. |
+| `notification-service` | 3006 | (không có) | Nhận sự kiện đơn hàng qua webhook, đăng ký nhận bản tin (xử lý in-memory). |
+| `discount-service` | 3007 | `csm_discount` | Voucher, Flash Sale, combo, vòng quay; `claim` / `release` lượt dùng trong Saga. |
+
+Giao tiếp giữa các service là **HTTP nội bộ** có kèm `INTERNAL_SECRET`. Mỗi service sở hữu schema riêng và tự chạy **TypeORM migration** khi khởi động (`DB_SYNC=false`).
+
+---
+
+## 🧰 3. Công nghệ sử dụng
+
+| Nhóm | Công nghệ |
+| :--- | :--- |
+| Ngôn ngữ, framework | TypeScript 5, Node.js 22, **NestJS 10** |
+| Cơ sở dữ liệu | **MySQL 8**, TypeORM 0.3 (migration), mysql2 |
+| Bảo mật | JWT (`@nestjs/jwt`), bcryptjs, class-validator |
+| Email | Nodemailer (SMTP, ví dụ Gmail App Password) |
+| Tài liệu API | Swagger / OpenAPI 3 (`@nestjs/swagger`) |
+| Hạ tầng | **Docker, Docker Compose**, npm workspaces (monorepo) |
+| Kiểm thử | Jest + ts-jest, script E2E Node.js, k6 (benchmark) |
+| Chất lượng mã | ESLint (typescript-eslint), Gitleaks |
+| CI | GitHub Actions |
+
+---
+
+## 🚀 4. Cài đặt và chạy
+
+### 4.1. Yêu cầu
+- **Node.js 22** và npm.
+- **Docker Desktop** (có Docker Compose v2).
+- Git. Nên clone **CSM-BE và CSM-FE cạnh nhau, đúng tên thư mục**, vì `docker-compose.yml` build frontend từ `../CSM-FE`:
+
 ```bash
-# Cách 1 (Khuyến nghị): Tự động tạo .env từ .env.example và sinh secret ngẫu nhiên
+git clone https://github.com/truonggiang205/CSM-BE.git
+git clone https://github.com/truonggiang205/CSM-FE.git
+cd CSM-BE
+npm install
+```
+
+### 4.2. Tạo file `.env`
+
+```bash
+# Cách 1 (khuyến nghị): tạo .env từ .env.example và sinh secret ngẫu nhiên
 npm run env:init
 
-# Cách 2: Sao chép thủ công rồi tự điền các giá trị CHANGE_ME_*
-cp .env.example .env
+# Cách 2: tự sao chép rồi điền các giá trị CHANGE_ME_*
+cp .env.example .env            # PowerShell: Copy-Item .env.example .env
 
-# Kiểm tra cấu hình hợp lệ (không in giá trị secret)
+# Kiểm tra cấu hình (không in giá trị secret)
 npm run env:check
 ```
 
-### Bước 2: Khởi động toàn bộ stack
-```bash
-docker compose up -d --build
-```
-> **Lưu ý khi build nhiều service trên máy yếu / Windows:** Để tránh Docker build song song quá tải CPU/RAM, đặt giới hạn tuần tự trước khi chạy `docker compose build` / `up`:
-> - **PowerShell:** `$env:COMPOSE_PARALLEL_LIMIT=1`
-> - **CMD:** `set COMPOSE_PARALLEL_LIMIT=1`
->
-> **Tối ưu Docker Build:** Các Dockerfile đã được tối ưu hoá thứ tự COPY file manifests (`package*.json` gốc và của từng workspace) cùng cờ cache mount `RUN --mount=type=cache,target=/root/.npm npm ci`. Khi chỉ thay đổi mã nguồn, bước `npm ci` được tái sử dụng từ cache layer (`CACHED`), giúp thời gian build chỉ mất vài giây.
+> 🔐 **Không commit `.env` / `.env.cloud`**, không dán nội dung `.env` lên chat hay issue. Repo có Gitleaks quét secret trong CI.
 
-Kiểm tra trạng thái sẵn sàng của toàn bộ container:
+### 4.3. Cách 1: Chạy toàn bộ bằng Docker Compose (khuyến nghị khi demo)
+
 ```bash
-docker compose ps
+docker compose up -d --build     # MySQL + 8 service backend + frontend
+docker compose ps                # chờ tất cả chuyển sang "healthy"
 ```
-*(Chờ các service chuyển sang trạng thái `healthy` qua Docker healthchecks tích hợp).*
+
+> 💡 Máy yếu hoặc Windows: đặt `COMPOSE_PARALLEL_LIMIT=1` trước khi build để Docker build lần lượt từng service (PowerShell: `$env:COMPOSE_PARALLEL_LIMIT=1`).
+
+### 4.4. Cách 2: Chạy chế độ dev (sửa code thấy ngay)
+
+```bash
+docker compose up -d mysql                 # chỉ chạy MySQL bằng Docker
+npm run start:all                          # gateway, auth, product, inventory, order, payment, notification
+cd apps/discount-service && npm run start:dev   # discount-service chạy ở cửa sổ khác
+```
+
+Frontend chạy riêng trong repo CSM-FE bằng `npm run dev`. Khi chạy ngoài Docker, các `*_DB_URL` trong `.env` phải trỏ tới `localhost:3306`.
+
+### 4.5. Nạp dữ liệu mẫu (seed)
+
+```bash
+npm run seed      # chạy từ máy host, sau khi MySQL và các service đã lên
+```
+
+Seed tạo tài khoản demo, chi nhánh, danh mục, sản phẩm và tồn kho ban đầu. Seed **idempotent**: chạy lại chỉ cập nhật mật khẩu, vai trò, chi nhánh của tài khoản demo và gỡ khoá đăng nhập tạm thời nếu có. Dữ liệu nằm trong volume Docker nên giữ nguyên qua các lần `up --build`; chỉ cần seed lại khi DB trống (lần đầu, hoặc sau `docker compose down -v`).
+
+> ⚠️ Không chạy seed bên trong container `api-gateway` (image không có thư mục `scripts/` và `.env`).
+
+### 4.6. Mở ứng dụng
+
+| Địa chỉ | Nội dung |
+| :--- | :--- |
+| http://localhost:3000 | Website (CSM-FE) |
+| http://localhost:8000/api/v1 | API Gateway |
+| http://localhost:8000/docs | Swagger UI |
+
+### 4.7. Gửi email OTP thật (không bắt buộc)
+Để trống các biến `SMTP_*` thì hệ thống **không gửi email**: mã OTP được in ra log `auth-service`, và khi `NODE_ENV` khác `production` thì API trả kèm mã (`devCode`) để demo. Muốn gửi qua Gmail, bật xác minh 2 bước, tạo **App Password** rồi điền vào `.env`:
+
+```env
+SMTP_HOST="smtp.gmail.com"
+SMTP_PORT=587
+SMTP_USER="email_cua_ban@gmail.com"
+SMTP_PASS="<App Password 16 ký tự, bỏ dấu cách>"
+```
 
 ---
 
-## 🔑 3. Cấu Hình Môi Trường
+## 👤 5. Tài khoản demo
 
-> **Quy tắc bảo mật:** **Không commit `.env` / `.env.cloud` lên Git, không dán nội dung `.env` lên chat hay issue.** Các service NestJS sẽ tự động dừng (fail-fast) khi khởi động nếu thiếu biến bắt buộc hoặc secret dưới 32 ký tự.
+Sau khi chạy `npm run seed` với giá trị mặc định trong `.env.example`:
 
-### 3.1. Các nhóm biến trong `.env.example`
-1. **Chung:** `NODE_ENV`, các cổng (`PORT`, `AUTH_PORT`, `PRODUCT_PORT`, `INVENTORY_PORT`, `ORDER_PORT`, `PAYMENT_PORT`, `NOTIFICATION_PORT`, `DISCOUNT_PORT`), `UPLOAD_DIR`.
-2. **MySQL & Chuỗi kết nối:** `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, cùng `AUTH_DB_URL`, `PRODUCT_DB_URL`, `INVENTORY_DB_URL`, `ORDER_DB_URL`, `DISCOUNT_DB_URL`. (Với cloud/SSL, xem `.env.cloud.example` — **tuyệt đối không dùng chung secret với local** và **không chạy `seed --reset`**).
-3. **JWT & Bảo mật nội bộ (tối thiểu 32 ký tự):** `JWT_SECRET`, `JWT_REFRESH_SECRET`, `INTERNAL_SECRET`.
-4. **URL các service:** `*_SERVICE_URL`, `PUBLIC_GATEWAY_URL`, `API_GATEWAY_URL`, `FRONTEND_URL`.
-5. **Discount & Thanh toán mô phỏng:** `DISCOUNT_SERVICE_URL`, `PAYMENT_SIMULATION_SECRET`.
-6. **Biến chỉ dùng cho test / cờ nguy hiểm (mặc định `false`):**
-   - `DB_SYNC`: chỉ bật `true` ở local dev lần đầu để TypeORM tạo bảng; tắt `false` trên production.
-   - `ENABLE_SWAGGER`: chỉ bật `true` ở local dev/staging; tắt `false` trên production.
-   - `PAYMENT_SIMULATION`: chỉ bật `true` ở môi trường demo/test; tắt `false` trên production.
-   - `ENABLE_TEST_DELAY`: chỉ bật `true` khi chạy test Saga timeout 5s.
-   - `SEED_PASSWORD`, `SEED_ADMIN_PASSWORD`, `SEED_MANAGER_PASSWORD`, `SEED_CUSTOMER_PASSWORD`, `TEST_API_URL`, `TEST_CLEANUP`, `TEST_*_DB_URL`: chỉ dùng cho seed/test.
-
-### 3.2. Cách xoay vòng (Rotate) Secret
-1. Sinh chuỗi ngẫu nhiên mới (>= 32 ký tự, ví dụ: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
-2. Cập nhật biến tương ứng (`JWT_SECRET`, `JWT_REFRESH_SECRET`, `INTERNAL_SECRET`, `PAYMENT_SIMULATION_SECRET`) trong `.env` / `.env.cloud`.
-3. Khởi động lại các container liên quan (`docker compose up -d --force-recreate`). Lưu ý: đổi `JWT_SECRET` sẽ làm các access token cũ hết hiệu lực.
-
-### 3.3. Cảnh báo quan trọng về Docker Volume MySQL
-- **Mật khẩu root MySQL (`MYSQL_ROOT_PASSWORD`) chỉ có hiệu lực ở lần đầu tiên tạo volume `mysql_data`.** Việc đổi `MYSQL_ROOT_PASSWORD` trong `.env` sau đó **không** tự đổi mật khẩu của MySQL đã lưu trong volume.
-  - Cách xử lý khi cần đổi mật khẩu trên volume đang có dữ liệu:
-    ```bash
-    docker compose exec mysql mysql -uroot -p -e "ALTER USER 'root'@'%' IDENTIFIED BY '<NEW_PASSWORD>'; ALTER USER 'root'@'localhost' IDENTIFIED BY '<NEW_PASSWORD>'; FLUSH PRIVILEGES;"
-    ```
-  - Nếu chỉ là dữ liệu demo và muốn tạo lại volume sạch từ đầu:
-    ```bash
-    docker compose down -v && docker compose up -d
-    ```
-- **Lưu ý với volume đã tồn tại thiếu database `csm_discount`:** File `init.sql` chỉ chạy lần đầu tạo volume. Nếu volume cũ chưa có `csm_discount`, tạo thủ công mà không mất dữ liệu cũ:
-  ```bash
-  docker compose exec mysql mysql -uroot -p -e "CREATE DATABASE IF NOT EXISTS csm_discount CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; GRANT ALL PRIVILEGES ON csm_discount.* TO 'root'@'%'; FLUSH PRIVILEGES;"
-  ```
-
----
-
-## 📦 4. Nạp Dữ Liệu Mẫu (Seed Data)
-
-Nạp tài khoản người dùng mẫu, chi nhánh cửa hàng, danh mục sản phẩm và tồn kho ban đầu:
-
-```bash
-# Chạy từ máy host (trong thư mục CSM-BE, sau khi MySQL đã chạy bằng docker compose)
-npm run seed
-```
-
-> Seed đọc `.env` ở thư mục gốc CSM-BE, vì vậy các `*_DB_URL` phải trỏ tới `localhost:3306` (MySQL của Docker Compose đã mở cổng này ra host). Container `api-gateway` không chứa thư mục `scripts/` và không có `.env`, nên **không** chạy seed bên trong container.
->
-> **Mật khẩu tài khoản demo:** mỗi vai trò dùng `SEED_ADMIN_PASSWORD` / `SEED_MANAGER_PASSWORD` / `SEED_STAFF_PASSWORD` / `SEED_CUSTOMER_PASSWORD`; nếu thiếu biến nào thì vai trò đó dùng `SEED_PASSWORD` (do `npm run env:init` sinh ngẫu nhiên). `.env.example` đặt sẵn bốn biến theo bảng dưới. Đổi mật khẩu xong thì chạy lại `npm run seed`: seed là idempotent, chỉ cập nhật lại mật khẩu, vai trò và chi nhánh của các tài khoản demo.
-
-### Các tài khoản mặc định sau khi seed:
-| Email đăng nhập | Mật khẩu | Vai trò (Role) | Phân công chi nhánh |
+| Email | Mật khẩu | Vai trò | Phạm vi |
 | :--- | :--- | :--- | :--- |
-| `admin@csm.vn` | `Admin@123456` | **ADMIN** | Toàn quyền toàn hệ thống |
-| `manager.q1@csm.vn` | `Manager@123456` | **BRANCH_MANAGER** | Quản lý chi nhánh Quận 1 (`br-01`) |
-| `staff.q1@csm.vn` | `Staff@123456` | **STAFF** | Nhân viên bán hàng chi nhánh Quận 1 (`br-01`) |
-| `customer@csm.vn` | `Customer@123456` | **CUSTOMER** | Khách hàng mua sắm |
+| `admin@csm.vn` | `Admin@123456` | **ADMIN** | Toàn chuỗi |
+| `manager.q1@csm.vn` | `Manager@123456` | **BRANCH_MANAGER** | Chi nhánh Quận 1 (`br-01`) |
+| `manager.q2@csm.vn` | `Manager@123456` | **BRANCH_MANAGER** | Chi nhánh Quận 7 (`br-02`) |
+| `staff.q1@csm.vn` | `Staff@123456` | **STAFF** | Nhân viên chi nhánh Quận 1 (`br-01`) |
+| `staff.q2@csm.vn` | `Staff@123456` | **STAFF** | Nhân viên chi nhánh Quận 7 (`br-02`) |
+| `customer@csm.vn` | `Customer@123456` | **CUSTOMER** | Khách hàng |
+
+> Mật khẩu lấy từ `SEED_ADMIN_PASSWORD`, `SEED_MANAGER_PASSWORD`, `SEED_STAFF_PASSWORD`, `SEED_CUSTOMER_PASSWORD` trong `.env`; biến nào bỏ trống thì vai trò đó dùng `SEED_PASSWORD`. Đây là mật khẩu **chỉ dành cho demo local**.
+
+Ma trận quyền chi tiết của từng vai trò: [docs/phan-quyen-vai-tro.md](docs/phan-quyen-vai-tro.md).
 
 ---
 
-## 📑 5. Tài Liệu API & Swagger Documentation
+## 📚 6. Tài liệu API
 
-- **Swagger UI Interactive Docs:** [http://localhost:8000/docs](http://localhost:8000/docs) (hoặc [http://localhost:8000/api/v1/docs](http://localhost:8000/api/v1/docs))  
-  *(Chỉ kích hoạt trong môi trường `NODE_ENV !== 'production'` hoặc `ENABLE_SWAGGER=true`).*
-- **OpenAPI 3.0 JSON Specification:** [http://localhost:8000/docs-json](http://localhost:8000/docs-json)
-- **Tài liệu đặc tả chi tiết phân quyền & endpoints:** Xem tài liệu [docs/api-endpoints.md](docs/api-endpoints.md).
+- **Swagger UI:** http://localhost:8000/docs (bật khi `NODE_ENV` khác `production` hoặc `ENABLE_SWAGGER=true`).
+- **OpenAPI JSON:** http://localhost:8000/docs-json
+- **Danh sách endpoint và quyền truy cập:** [docs/api-endpoints.md](docs/api-endpoints.md)
 
----
-
-## 🧪 6. Kiểm Thử & Đo Lường Hiệu Năng (Test / E2E / Benchmark)
-
-### 6.1 Chạy Unit Tests (Jest)
-Kiểm tra toàn bộ 8 test suites bao gồm State Machine, Saga Orchestration, Pessimistic Locking Concurrency, Idempotency và tương thích hash bcrypt `$2b$`:
-```bash
-npm test
-```
-
-### 6.2 Chạy Bộ Kiểm Thử Tích Hợp Toàn Diện E2E
-Chạy bộ kiểm thử 97 kịch bản E2E kiểm tra toàn bộ luồng nghiệp vụ end-to-end qua API Gateway, kèm cờ tự động dọn sạch dữ liệu test:
-```bash
-node scripts/test-e2e.js --cleanup
-```
-
-### 6.3 Chạy Bộ Đo Lường Hiệu Năng & Chịu Tải (Benchmark - CSM-42)
-
-#### Cách 1: Chạy trực tiếp bằng Benchmark Runner tự động (Node.js Engine):
-Đo đạc kịch bản đọc, kịch bản ghi 10/50/100 người dùng đồng thời trên cùng sản phẩm, kiểm chứng không bán vượt tồn và tự động hoàn trả tồn kho:
-```bash
-node scripts/benchmark/benchmark.js
-```
-Kết quả được tự động tổng hợp và xuất ra file [docs/benchmark-results.md](docs/benchmark-results.md).
-
-#### Cách 2: Chạy k6 thông qua Docker Image `grafana/k6`:
-```bash
-# Đo lường kịch bản đọc (GET /products, GET /branches/nearest, GET /inventory/product/:id):
-Get-Content scripts/benchmark/k6-read.js | docker run --rm -i --network csm-be_csm-network grafana/k6 run -
-
-# Đo lường kịch bản ghi POST /orders (COD) với k6:
-Get-Content scripts/benchmark/k6-write.js | docker run --rm -i --network csm-be_csm-network grafana/k6 run -
-```
+Mọi request từ frontend đi qua tiền tố `/api/v1`, ví dụ `POST /api/v1/auth/login`, `GET /api/v1/products`, `GET /api/v1/branches/nearest`, `POST /api/v1/orders`.
 
 ---
 
-## ⚠️ 7. Các Hạn Chế Đã Biết (Known Limitations)
+## 🧪 7. Kiểm thử, lint và CI
 
-1. **Notification Service là Mô Phỏng (Simulation):**
-   - Hệ thống hiện tại ghi nhận và mô phỏng các sự kiện thông báo (in-memory event logging) thay vì tích hợp cụm RabbitMQ/Kafka thật nhằm tối ưu tài nguyên phát triển và kiểm thử nội bộ.
-2. **Cổng Thanh Toán Trực Tuyến là Mô Phỏng Bảo Mật:**
-   - Dịch vụ Payment Service sử dụng cơ chế mô phỏng an toàn với token ký số JWT thời hạn 10 phút để người dùng thử nghiệm quy trình thanh toán MoMo / ATM VNPay mà không kết nối với cổng ngân hàng thương mại thật.
-   - Khi triển khai môi trường Production thực tế, cờ `PAYMENT_SIMULATION` cần được đặt là `false` để kết nối với Webhook / IPN chính thức từ cổng thanh toán đối tác.
+```bash
+npm test                         # Jest unit test (các file *.spec.ts trong apps/ và libs/)
+npx jest --coverage              # kèm báo cáo độ phủ
+npm run lint:eslint              # ESLint toàn bộ apps/ và libs/
+npm run build --workspaces --if-present   # build tất cả service
+```
+
+Unit test bao phủ máy trạng thái đơn hàng, Saga và bù trừ, khoá bi quan khi giữ kho, idempotency, phân quyền, voucher/combo/Flash Sale, OTP email, cài đặt cửa hàng và kiểm tra biến môi trường.
+
+**Kiểm thử tích hợp và hiệu năng** (cần hệ thống đang chạy):
+
+```bash
+node scripts/test-e2e.js --cleanup      # kịch bản E2E qua API Gateway, tự dọn dữ liệu test
+node scripts/benchmark/benchmark.js     # đo đọc/ghi 10/50/100 người dùng đồng thời
+```
+
+Kết quả benchmark được ghi vào [docs/benchmark-results.md](docs/benchmark-results.md). Có thể chạy k6 bằng Docker:
+
+```bash
+docker run --rm -i --network csm-be_csm-network grafana/k6 run - < scripts/benchmark/k6-read.js
+```
+
+> Một số test trong `discount.spec.ts` gọi tới inventory-service thật, nên có thể lỗi khi các service đang chạy trên máy. Trên CI chúng chạy bình thường.
+
+**CI (GitHub Actions)**: workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) chạy khi push hoặc mở PR vào `main` và `dev`:
+1. **ESLint**, **Jest kèm coverage**, **build toàn bộ service**; báo cáo được lưu thành artifact `backend-reports`.
+2. **Gitleaks** quét secret trên toàn bộ lịch sử commit.
+
+**Quy trình nhánh:** mọi thay đổi tạo PR vào `dev` và được kiểm thử ở đó trước, sau đó mới release `dev → main`.
+
+---
+
+## 📁 8. Cấu trúc thư mục
+
+```
+CSM-BE/
+├── apps/                         # Mỗi thư mục là một microservice NestJS (npm workspace)
+│   ├── api-gateway/              # proxy.controller.ts, swagger.ts
+│   ├── auth-service/             # auth.controller/service, entities, migrations, seed.ts
+│   ├── product-service/          # product.controller, storefront/, entities, migrations
+│   ├── inventory-service/        # inventory + branch controller, Saga kho, migrations
+│   ├── order-service/            # order.controller (Saga), settings/, proof-file, migrations
+│   ├── payment-service/          # payment.controller (mô phỏng)
+│   ├── notification-service/     # notification.controller (mô phỏng)
+│   └── discount-service/         # voucher, flash sale, combo, spin wheel, migrations
+├── libs/
+│   ├── config/                   # Kiểm tra biến môi trường, tin cậy header định danh từ gateway
+│   └── database/                 # Migration dùng chung
+├── infrastructure/docker/mysql/  # init.sql tạo các schema csm_*
+├── scripts/                      # env-init/env-check, seed, test E2E, benchmark, k6
+├── docs/                         # Tài liệu API, phân quyền, coding convention, benchmark, kịch bản demo
+├── docker-compose.yml            # MySQL + 8 service + frontend
+├── .env.example                  # Mẫu biến môi trường local
+├── .env.cloud.example            # Mẫu biến môi trường khi dùng MySQL cloud (SSL)
+├── jest.config.js
+└── eslint.config.js
+```
+
+Mỗi service theo cùng một bố cục: `main.ts`, `app.module.ts`, `*.controller.ts`, `*.service.ts`, `dto/`, `entities/`, `migrations/`, `guards/` và các file test `*.spec.ts` đặt cạnh mã nguồn.
+
+---
+
+## 🔑 9. Biến môi trường
+
+Danh sách đầy đủ kèm chú thích nằm trong [`.env.example`](.env.example). Các nhóm chính:
+
+| Nhóm | Biến |
+| :--- | :--- |
+| Chung | `NODE_ENV`, `PORT`, `AUTH_PORT` … `DISCOUNT_PORT`, `UPLOAD_DIR` |
+| MySQL | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `AUTH_DB_URL`, `PRODUCT_DB_URL`, `INVENTORY_DB_URL`, `ORDER_DB_URL`, `DISCOUNT_DB_URL` |
+| Bảo mật (≥ 32 ký tự) | `JWT_SECRET`, `JWT_REFRESH_SECRET`, `INTERNAL_SECRET`, `PAYMENT_SIMULATION_SECRET` |
+| URL | `*_SERVICE_URL`, `PUBLIC_GATEWAY_URL`, `API_GATEWAY_URL`, `FRONTEND_URL`, `CORS_ORIGINS` |
+| Đơn hàng | `ORDER_PAYMENT_TIMEOUT_MINUTES`, `ORDER_EXPIRY_JOB` |
+| Email OTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `STORE_WEBSITE_URL`, `REGISTER_REQUIRE_EMAIL_OTP` |
+| Seed / test | `SEED_PASSWORD`, `SEED_*_PASSWORD`, `TEST_API_URL`, `TEST_CLEANUP` |
+| Cờ chỉ dùng khi dev/test | `DB_SYNC`, `ENABLE_SWAGGER`, `PAYMENT_SIMULATION`, `ENABLE_TEST_DELAY` (mặc định `false`) |
+
+**Đổi secret:** sinh chuỗi mới bằng `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`, cập nhật `.env`, rồi `docker compose up -d --force-recreate`. Đổi `JWT_SECRET` làm mọi phiên đăng nhập cũ hết hiệu lực.
+
+**Lưu ý volume MySQL:** `MYSQL_ROOT_PASSWORD` và `init.sql` chỉ có tác dụng ở lần đầu tạo volume `mysql_data`. Với dữ liệu demo, cách nhanh nhất để làm lại từ đầu là `docker compose down -v && docker compose up -d --build` rồi `npm run seed`.
+
+---
+
+## ⚠️ 10. Hạn chế đã biết
+
+- **Thanh toán online là mô phỏng:** `payment-service` cấp token ký số hạn 10 phút thay cho cổng MoMo/VNPay thật. Khi lên production cần đặt `PAYMENT_SIMULATION=false` và tích hợp IPN/webhook chính thức.
+- **Thông báo là mô phỏng:** `notification-service` xử lý sự kiện in-memory thay vì dùng message broker (RabbitMQ/Kafka), danh sách đăng ký nhận tin mất khi khởi động lại.
+- Các service gọi nhau bằng HTTP đồng bộ; chưa có service discovery hay message queue.
+
+---
+
+## 📎 11. Tài liệu liên quan
+
+- [docs/api-endpoints.md](docs/api-endpoints.md): danh sách endpoint và phân quyền
+- [docs/phan-quyen-vai-tro.md](docs/phan-quyen-vai-tro.md): ma trận quyền theo vai trò
+- [docs/CODING_CONVENTION.md](docs/CODING_CONVENTION.md): quy ước viết mã
+- [docs/benchmark-results.md](docs/benchmark-results.md): kết quả đo hiệu năng
+- [docs/kich-ban-demo-5-phut.md](docs/kich-ban-demo-5-phut.md): kịch bản demo
+- Frontend: [CSM-FE](https://github.com/truonggiang205/CSM-FE)
+
+---
+
+<p align="center">Đồ án Tiểu luận chuyên ngành · Nhóm 04 · 2026</p>
