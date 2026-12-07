@@ -40,12 +40,12 @@ Các file liên quan trong repo:
 
 **Cấu hình tối thiểu**
 
-- Hệ điều hành **Ubuntu 22.04 hoặc 24.04**, kiến trúc **x86_64 (amd64)**.
+- Hệ điều hành **Ubuntu 22.04 hoặc 24.04**, kiến trúc x86_64 (amd64) hoặc ARM (arm64) đều được.
 - **2 vCPU, 4GB RAM** là thoải mái. 2GB RAM vẫn chạy được nhờ 2GB swap mà script tạo sẵn, chỉ là khởi động chậm hơn.
 - Ổ đĩa ≥ 25GB.
 - Có **IP public**.
 
-> ⚠️ Máy ảo **ARM** (ví dụ Oracle Cloud Ampere A1) không chạy được image amd64 mà workflow build. Nếu bắt buộc dùng ARM, cần sửa workflow build thêm `platforms: linux/amd64,linux/arm64` (build lâu hơn nhiều).
+> ☁️ **Miễn phí: Oracle Cloud Always Free (máy ARM Ampere A1)** → làm theo [huong-dan-oracle-cloud.md](huong-dan-oracle-cloud.md), xong quay lại mục 2.
 
 **Gợi ý nơi thuê** (giá/ưu đãi thay đổi theo thời điểm, nên kiểm tra lại trên trang chính thức):
 
@@ -84,7 +84,7 @@ Pipeline build image chạy khi code vào nhánh `main`.
 
 1. Merge PR deploy này vào `dev` (BE) và `UI` (FE), test như thường lệ.
 2. Release `dev → main` (BE) và `UI → main` (FE) bằng merge commit như mọi lần.
-3. Vào tab **Actions** của từng repo, workflow **"CD Backend…"** / **"CD Frontend…"** sẽ chạy. Lần đầu mất khoảng 5–10 phút. Job **Deploy lên VPS** sẽ ghi *"Chưa cấu hình secret VPS_HOST nên bỏ qua"*. Đúng như mong đợi ✅.
+3. Vào tab **Actions** của từng repo, workflow **"CD Backend…"** / **"CD Frontend…"** sẽ chạy (build cả bản x86 và ARM). Lần đầu mất khoảng 10–15 phút. Job **Deploy lên VPS** sẽ ghi *"Chưa cấu hình secret VPS_HOST nên bỏ qua"*. Đúng như mong đợi ✅.
    - Muốn chạy lại bất kỳ lúc nào: tab Actions → chọn workflow → **Run workflow** → nhánh `main`.
 4. **Đặt các image thành Public** (chỉ làm 1 lần) để VPS kéo về không cần đăng nhập:
    - Vào `https://github.com/truonggiang205?tab=packages`, sẽ thấy 9 package: `csm-api-gateway`, `csm-auth-service`, `csm-product-service`, `csm-inventory-service`, `csm-order-service`, `csm-payment-service`, `csm-notification-service`, `csm-discount-service`, `csm-frontend`.

@@ -1,6 +1,7 @@
 name: CD Backend (Docker image + deploy VPS)
 
-# - Pull request vào dev/main: chỉ build thử 8 image (không đẩy) để chắc Dockerfile còn chạy.
+# - Pull request vào dev/main: chỉ build thử 8 image x 2 kiến trúc (không đẩy) để chắc Dockerfile còn chạy.
+# - Image chạy được trên VPS x86 (amd64) lẫn ARM (arm64, vd Oracle Cloud Ampere A1).
 # - Push vào main (merge release dev -> main) hoặc bấm "Run workflow":
 #   build + đẩy image lên GitHub Container Registry, rồi SSH vào VPS chạy scripts/deploy/deploy.sh.
 # Secrets cần tạo (Settings > Secrets and variables > Actions): VPS_HOST, VPS_USER, VPS_SSH_KEY
@@ -32,8 +33,8 @@ env:
 
 jobs:
   build-images:
-    name: Build image ${{ matrix.service }}
-    runs-on: ubuntu-latest
+    name: Build ${{ matrix.service }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
@@ -49,6 +50,13 @@ jobs:
           - payment-service
           - notification-service
           - discount-service
+        arch: [amd64, arm64]
+        include:
+          # amd64: VPS x86 thông thường; arm64: Oracle Cloud Ampere A1 (build trên máy ARM thật của GitHub, không giả lập)
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
 
@@ -71,19 +79,47 @@ jobs:
         with:
           context: .
           file: apps/${{ matrix.service }}/Dockerfile
+          platforms: linux/${{ matrix.arch }}
           push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            ${{ steps.meta.outputs.image }}:latest
-            ${{ steps.meta.outputs.image }}:${{ github.sha }}
+          provenance: false
+          tags: ${{ steps.meta.outputs.image }}:${{ github.sha }}-${{ matrix.arch }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
+
+  merge-manifests:
+    name: Gộp image amd64 + arm64
+    needs: build-images
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tạo tag latest + <sha> chạy được trên cả x86 và ARM
+        run: |
+          set -e
+          for svc in api-gateway auth-service product-service inventory-service order-service payment-service notification-service discount-service; do
+            img=$(echo "${IMAGE_PREFIX}-${svc}" | tr '[:upper:]' '[:lower:]')
+            docker buildx imagetools create \
+              -t "${img}:latest" -t "${img}:${GITHUB_SHA}" \
+              "${img}:${GITHUB_SHA}-amd64" "${img}:${GITHUB_SHA}-arm64"
+            echo "✅ ${img}"
+          done
 
   deploy:
     name: Deploy lên VPS
-    needs: build-images
+    needs: merge-manifests
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
