@@ -34,7 +34,7 @@ export class OutboxEvent {
   @Column({ type: 'varchar', length: 500, nullable: true })
   last_error?: string | null;
 
-  @CreateDateColumn({ type: 'datetime', precision: 3 })
+  @CreateDateColumn({ type: 'datetime', precision: 3, default: () => 'CURRENT_TIMESTAMP(3)' })
   created_at: Date;
 
   @Column({ type: 'datetime', nullable: true })

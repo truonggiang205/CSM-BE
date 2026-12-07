@@ -38,6 +38,6 @@ export class Notification {
   @Column({ type: 'datetime', nullable: true })
   read_at?: Date | null;
 
-  @CreateDateColumn({ type: 'datetime', precision: 3 })
+  @CreateDateColumn({ type: 'datetime', precision: 3, default: () => 'CURRENT_TIMESTAMP(3)' })
   created_at: Date;
 }
