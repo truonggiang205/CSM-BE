@@ -2,6 +2,8 @@
 
 Tài liệu này hướng dẫn từng bước đưa toàn bộ hệ thống CSM (8 service NestJS + MySQL + RabbitMQ + Frontend React) lên **một VPS Linux**, có **HTTPS miễn phí** và **tự động deploy** mỗi khi merge vào nhánh `main`.
 
+> 💡 Chỉ cần link để demo, không cần chạy 24/7 và không muốn tốn tiền? Xem [huong-dan-cloudflare-tunnel.md](huong-dan-cloudflare-tunnel.md) (chạy trên máy cá nhân, 10 phút là xong).
+
 > ⏱️ Làm lần đầu khoảng 45–60 phút. Những lần sau chỉ cần merge `dev → main` / `UI → main`, GitHub Actions sẽ tự deploy.
 
 ---
