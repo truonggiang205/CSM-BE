@@ -169,6 +169,8 @@ docker compose ps                # chờ tất cả chuyển sang "healthy"
 >
 > 💡 Máy yếu hoặc Windows: đặt `COMPOSE_PARALLEL_LIMIT=1` trước khi build để Docker build lần lượt từng service (PowerShell: `$env:COMPOSE_PARALLEL_LIMIT=1`).
 
+> 🚀 **Deploy lên VPS (HTTPS + tự động deploy khi merge vào `main`)**: xem [docs/huong-dan-deploy-vps.md](docs/huong-dan-deploy-vps.md).
+
 ### 4.4. Cách 2: Chạy chế độ dev (sửa code thấy ngay)
 
 ```bash
