@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cài đặt VPS Ubuntu 22.04/24.04 lần đầu cho CSM (chạy 1 lần, quyền sudo):
+# Cài đặt VPS Ubuntu 22.04/24.04 (x86 hoặc ARM, kể cả Oracle Cloud) lần đầu cho CSM (chạy 1 lần, quyền sudo):
 #   - Docker Engine + Docker Compose plugin
 #   - Node.js 22 (chỉ để chạy script seed dữ liệu demo)
 #   - 2GB swap (VPS RAM nhỏ đỡ bị tràn bộ nhớ)
@@ -38,12 +38,23 @@ if [ ! -f /swapfile ] && [ "$(swapon --show | wc -l)" -eq 0 ]; then
   echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
-echo "==> Tường lửa: mở SSH, 80, 443"
-ufw allow OpenSSH
-ufw allow 80/tcp
-ufw allow 443/tcp
-ufw allow 443/udp
-ufw --force enable
+if [ -f /etc/iptables/rules.v4 ] && grep -q -- "-j REJECT" /etc/iptables/rules.v4; then
+  # Máy Ubuntu của Oracle Cloud dùng sẵn iptables (chặn mọi cổng trừ 22) + netfilter-persistent.
+  # Không bật UFW chồng lên, chỉ thêm luật mở 80/443 trước luật REJECT rồi lưu lại.
+  echo "==> Phát hiện iptables kiểu Oracle Cloud: mở 80, 443"
+  for rule in "-p tcp --dport 80" "-p tcp --dport 443" "-p udp --dport 443"; do
+    # shellcheck disable=SC2086
+    iptables -C INPUT $rule -j ACCEPT 2>/dev/null || iptables -I INPUT 1 $rule -j ACCEPT
+  done
+  netfilter-persistent save
+else
+  echo "==> Tường lửa UFW: mở SSH, 80, 443"
+  ufw allow OpenSSH
+  ufw allow 80/tcp
+  ufw allow 443/tcp
+  ufw allow 443/udp
+  ufw --force enable
+fi
 
 echo "==> Giới hạn dung lượng log Docker"
 mkdir -p /etc/docker
