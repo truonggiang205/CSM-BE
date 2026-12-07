@@ -104,7 +104,7 @@ Mỗi service sở hữu schema riêng và tự chạy **TypeORM migration** khi
 
 **Đảm bảo khi gửi sự kiện:**
 1. `order-service` ghi đơn hàng và dòng `outbox_events` trong **cùng một transaction**, relay đẩy sang RabbitMQ bằng **confirm channel**, message `persistent`. Broker xác nhận mới đánh dấu `SENT`; RabbitMQ sập thì sự kiện nằm chờ trong DB và tự gửi khi kết nối lại (`GET /orders/health` hiện số sự kiện còn chờ).
-2. `notification-service` **ack thủ công** sau khi đã lưu MySQL (at-least-once). Lỗi tạm thời → queue `.retry` (TTL `RABBITMQ_RETRY_DELAY_MS`) rồi quay lại, tối đa `RABBITMQ_MAX_RETRIES` lần; JSON hỏng / thiếu dữ liệu / quá số lần → `.dlq` để kiểm tra tay.
+2. `notification-service` **ack thủ công** sau khi đã lưu MySQL (at-least-once). Lỗi tạm thời → queue `.retry` (message hết hạn sau `RABBITMQ_RETRY_DELAY_MS`) rồi quay lại, tối đa `RABBITMQ_MAX_RETRIES` lần; JSON hỏng / thiếu dữ liệu / quá số lần → `.dlq` để kiểm tra tay.
 3. Cột `notifications.event_id` **UNIQUE** (= `messageId`), nên một sự kiện nhận lại nhiều lần chỉ tạo **một** thông báo.
 4. Cả hai service kết nối lại tự động (backoff mũ) khi mất kết nối broker.
 

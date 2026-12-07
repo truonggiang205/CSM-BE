@@ -56,7 +56,4 @@ export interface ConnectRabbitOptions {
 
 export declare function connectRabbit(options: ConnectRabbitOptions): Promise<any>;
 export declare function assertEventsExchange(channel: any): Promise<void>;
-export declare function assertNotificationTopology(
-  channel: any,
-  options?: { retryDelayMs?: number },
-): Promise<void>;
+export declare function assertNotificationTopology(channel: any): Promise<void>;

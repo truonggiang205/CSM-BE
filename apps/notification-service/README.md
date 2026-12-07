@@ -8,7 +8,7 @@ Nhận **sự kiện đơn hàng qua RabbitMQ**, lưu **thông báo trong ứng 
 order-service ── ghi outbox_events cùng transaction với đơn ──► relay (confirm channel)
    ──► exchange csm.events (topic, durable) ── order.* ──► queue notification.order-events (durable)
          ├─ xử lý xong ──────────────► ack
-         ├─ lỗi tạm thời ────────────► notification.order-events.retry (TTL) ──► quay lại queue chính
+         ├─ lỗi tạm thời ────────────► notification.order-events.retry (hết hạn) ──► quay lại queue chính
          └─ lỗi vĩnh viễn / quá N lần ► notification.order-events.dlq
 ```
 

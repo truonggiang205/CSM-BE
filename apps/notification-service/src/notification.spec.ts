@@ -111,6 +111,14 @@ describe('Notification Service - lưu MySQL, idempotent, newsletter', () => {
     );
   });
 
+  it('thời gian thông báo lấy theo lúc sự kiện xảy ra (giữ đúng thứ tự khi xử lý song song)', async () => {
+    await service.handleOrderEvent('evt-9', EVENT_TYPES.ORDER_CREATED, {
+      ...basePayload,
+      occurredAt: '2026-12-07T01:02:03.456Z',
+    } as any);
+    expect(notificationRepo.insert.mock.calls[0][0].created_at.toISOString()).toBe('2026-12-07T01:02:03.456Z');
+  });
+
   it('nhận lại cùng sự kiện (trùng event_id) thì không tạo thêm thông báo', async () => {
     notificationRepo.insert.mockRejectedValueOnce(dupError());
     await expect(service.handleOrderEvent('evt-1', EVENT_TYPES.ORDER_CREATED, basePayload)).resolves.toBe('duplicate');

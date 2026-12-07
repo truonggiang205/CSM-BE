@@ -17,7 +17,8 @@ export type ConsumeOutcome = 'ack' | 'retry' | 'dead-letter';
 /**
  * Consumer RabbitMQ của notification-service: nhận sự kiện `order.*` từ exchange `csm.events`.
  *  - ack thủ công, chỉ ack sau khi đã lưu thông báo vào MySQL (at-least-once).
- *  - Lỗi tạm thời (DB chập chờn...) -> chuyển sang queue retry (chờ TTL rồi quay lại), tối đa N lần.
+ *  - Lỗi tạm thời (DB chập chờn...) -> chuyển sang queue retry (message hết hạn sau RABBITMQ_RETRY_DELAY_MS
+ *    thì quay lại queue chính), tối đa N lần.
  *  - Lỗi vĩnh viễn (JSON hỏng, thiếu dữ liệu) hoặc quá số lần retry -> chuyển sang DLQ.
  *  - Idempotent nhờ cột notifications.event_id UNIQUE (= messageId của sự kiện).
  */
@@ -46,7 +47,7 @@ export class OrderEventsConsumer implements OnModuleInit, OnModuleDestroy {
         channel.on('close', () => {
           if (this.channel === channel) this.channel = null;
         });
-        await assertNotificationTopology(channel, { retryDelayMs: this.config.retryDelayMs });
+        await assertNotificationTopology(channel);
         await channel.prefetch(this.config.prefetch);
         await channel.consume(NOTIFICATION_QUEUE, (msg: any) => {
           if (!msg) return; // consumer bị broker huỷ, recovery sẽ đăng ký lại
@@ -100,10 +101,14 @@ export class OrderEventsConsumer implements OnModuleInit, OnModuleDestroy {
       if (retryCount + 1 > this.config.maxRetries) {
         return this.deadLetter(channel, msg, `Quá ${this.config.maxRetries} lần thử lại: ${reason}`);
       }
-      await this.republish(channel, NOTIFICATION_RETRY_QUEUE, msg, {
-        [RETRY_COUNT_HEADER]: retryCount + 1,
-        'x-csm-last-error': reason,
-      });
+      await this.republish(
+        channel,
+        NOTIFICATION_RETRY_QUEUE,
+        msg,
+        { [RETRY_COUNT_HEADER]: retryCount + 1, 'x-csm-last-error': reason },
+        // Chờ RABBITMQ_RETRY_DELAY_MS rồi broker tự trả message về queue chính
+        String(this.config.retryDelayMs),
+      );
       channel.ack(msg);
       this.logger.warn(
         `Sự kiện ${eventId} lỗi (${reason}), thử lại lần ${retryCount + 1}/${this.config.maxRetries} sau ${this.config.retryDelayMs}ms`,
@@ -120,7 +125,13 @@ export class OrderEventsConsumer implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Gửi bản sao message sang queue khác và CHỜ broker xác nhận rồi mới ack bản gốc (không mất message) */
-  private republish(channel: any, queue: string, msg: any, extraHeaders: Record<string, unknown>) {
+  private republish(
+    channel: any,
+    queue: string,
+    msg: any,
+    extraHeaders: Record<string, unknown>,
+    expiration?: string,
+  ) {
     const props = msg.properties || {};
     return new Promise<void>((resolve, reject) => {
       channel.sendToQueue(
@@ -134,6 +145,7 @@ export class OrderEventsConsumer implements OnModuleInit, OnModuleDestroy {
           timestamp: props.timestamp,
           appId: props.appId,
           headers: { ...(props.headers || {}), ...extraHeaders },
+          ...(expiration ? { expiration } : {}),
         },
         (err: any) => (err ? reject(err) : resolve()),
       );

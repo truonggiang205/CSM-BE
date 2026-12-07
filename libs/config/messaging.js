@@ -4,7 +4,7 @@
  * Topology:
  *   exchange `csm.events` (topic, durable)
  *     ├─ routing key `order.*` ──> queue `notification.order-events` (durable)
- *     │     lỗi xử lý  ──> queue `notification.order-events.retry` (TTL) ──> quay lại queue chính
+ *     │     lỗi xử lý  ──> queue `notification.order-events.retry` (hết hạn từng message) ──> quay lại queue chính
  *     │     quá số lần ──> queue `notification.order-events.dlq` (giữ lại để xem / xử lý tay)
  *
  * Lưu ý: chỉ dùng cho sự kiện KHÔNG cần chờ kết quả (thông báo, thống kê...).
@@ -91,15 +91,18 @@ async function assertEventsExchange(channel) {
   await channel.assertExchange(EVENTS_EXCHANGE, 'topic', { durable: true });
 }
 
-/** Khai báo queue chính + retry + DLQ của notification-service */
-async function assertNotificationTopology(channel, { retryDelayMs = 10_000 } = {}) {
+/**
+ * Khai báo queue chính + retry + DLQ của notification-service.
+ * Queue retry KHÔNG đặt x-message-ttl (đổi RABBITMQ_RETRY_DELAY_MS về sau sẽ làm assertQueue lỗi
+ * PRECONDITION_FAILED). Thời gian chờ đặt theo từng message bằng `expiration` lúc chuyển sang retry.
+ */
+async function assertNotificationTopology(channel) {
   await assertEventsExchange(channel);
   await channel.assertQueue(NOTIFICATION_DLQ, { durable: true });
-  // Queue retry không có consumer: message nằm chờ hết TTL rồi bị dead-letter quay về queue chính
+  // Queue retry không có consumer: message nằm chờ hết hạn rồi bị dead-letter quay về queue chính
   await channel.assertQueue(NOTIFICATION_RETRY_QUEUE, {
     durable: true,
     arguments: {
-      'x-message-ttl': retryDelayMs,
       'x-dead-letter-exchange': '',
       'x-dead-letter-routing-key': NOTIFICATION_QUEUE,
     },

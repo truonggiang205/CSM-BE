@@ -26,13 +26,13 @@ describe('Cấu hình RabbitMQ dùng chung', () => {
     expect(maskAmqpUrl('khong phai url')).toBe('amqp://***');
   });
 
-  it('khai báo topology durable: exchange topic, queue chính, retry (TTL quay lại queue chính), DLQ', async () => {
+  it('khai báo topology durable: exchange topic, queue chính, retry (hết hạn thì quay lại queue chính), DLQ', async () => {
     const channel = {
       assertExchange: jest.fn().mockResolvedValue({}),
       assertQueue: jest.fn().mockResolvedValue({}),
       bindQueue: jest.fn().mockResolvedValue({}),
     };
-    await assertNotificationTopology(channel, { retryDelayMs: 7000 });
+    await assertNotificationTopology(channel);
 
     expect(channel.assertExchange).toHaveBeenCalledWith(EVENTS_EXCHANGE, 'topic', { durable: true });
     const queues = Object.fromEntries(channel.assertQueue.mock.calls.map(([name, opts]) => [name, opts]));
@@ -40,8 +40,8 @@ describe('Cấu hình RabbitMQ dùng chung', () => {
     expect(queues[NOTIFICATION_DLQ]).toEqual({ durable: true });
     expect(queues[NOTIFICATION_RETRY_QUEUE]).toEqual({
       durable: true,
+      // Không đặt x-message-ttl ở queue: đổi thời gian chờ không làm lỗi PRECONDITION_FAILED
       arguments: {
-        'x-message-ttl': 7000,
         'x-dead-letter-exchange': '',
         'x-dead-letter-routing-key': NOTIFICATION_QUEUE,
       },

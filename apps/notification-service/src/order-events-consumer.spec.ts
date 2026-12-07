@@ -68,6 +68,8 @@ describe('Notification consumer RabbitMQ (ack / retry / DLQ)', () => {
     expect(options.persistent).toBe(true);
     expect(options.messageId).toBe('evt-100');
     expect(options.headers[RETRY_COUNT_HEADER]).toBe(2);
+    // Thời gian chờ đặt theo từng message (RABBITMQ_RETRY_DELAY_MS = 2000)
+    expect(options.expiration).toBe('2000');
     expect(ch.ack).toHaveBeenCalledWith(msg);
   });
 
@@ -79,6 +81,7 @@ describe('Notification consumer RabbitMQ (ack / retry / DLQ)', () => {
     );
     expect(ch.sendToQueue.mock.calls[0][0]).toBe(NOTIFICATION_DLQ);
     expect(ch.sendToQueue.mock.calls[0][2].headers['x-csm-dead-reason']).toContain('Quá 3 lần');
+    expect(ch.sendToQueue.mock.calls[0][2].expiration).toBeUndefined();
   });
 
   it('lỗi vĩnh viễn (thiếu dữ liệu) vào thẳng DLQ, không retry', async () => {

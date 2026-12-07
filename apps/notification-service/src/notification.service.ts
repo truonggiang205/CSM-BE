@@ -17,6 +17,7 @@ export interface OrderEventPayload {
   oldStatus?: string | null;
   totalAmount?: number;
   paymentMethod?: string;
+  occurredAt?: string;
 }
 
 export type HandleResult = 'created' | 'duplicate' | 'skipped';
@@ -129,9 +130,14 @@ export class NotificationService {
     const content = buildOrderNotification(eventType, payload);
     if (!content) return 'skipped';
 
+    // Dùng thời điểm sự kiện xảy ra (không phải lúc xử lý) để thứ tự thông báo đúng cả khi xử lý song song / thử lại
+    const occurredAt = payload.occurredAt ? new Date(payload.occurredAt) : null;
+    const createdAt = occurredAt && Number.isFinite(occurredAt.getTime()) ? occurredAt : new Date();
+
     try {
       await this.notificationRepository.insert({
         id: randomUUID(),
+        created_at: createdAt,
         event_id: eventId,
         user_id: String(payload.userId),
         order_id: String(payload.orderId),
