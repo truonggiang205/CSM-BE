@@ -98,7 +98,10 @@ function trustGatewayIdentityHeaders() {
   };
 }
 
+const messaging = require('./messaging');
+
 module.exports = {
+  ...messaging,
   createEnvValidator,
   requireEnv,
   trustGatewayIdentityHeaders,
