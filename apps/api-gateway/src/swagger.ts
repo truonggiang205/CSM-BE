@@ -12,7 +12,7 @@ export function setupSwagger(app: INestApplication): void {
       '- **Inventory Service** (Port 3003): Quản lý chi nhánh (Haversine GPS), tồn kho đa chi nhánh, Saga giữ/trừ/hoàn kho với Pessimistic Locking và Idempotency.\n' +
       '- **Order Service** (Port 3004): Quản lý vòng đời đơn hàng (State Machine), điều phối phân tán Saga, truy vấn lọc đơn đa tiêu chí theo chi nhánh.\n' +
       '- **Payment Service** (Port 3005): Mô phỏng cổng thanh toán trực tuyến bảo mật (Momo / ATM), chống tấn công bypass.\n' +
-      '- **Notification Service** (Port 3006): Mô phỏng gửi email, SMS và push notification theo sự kiện.\n'
+      '- **Notification Service** (Port 3006): Nhận sự kiện đơn hàng qua RabbitMQ, lưu thông báo trong ứng dụng và email đăng ký nhận tin.\n'
     )
     .setVersion('1.0.0')
     .addBearerAuth(

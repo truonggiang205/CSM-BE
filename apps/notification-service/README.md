@@ -1,13 +1,38 @@
-# CSM Notification Service (Simulation / Mô Phỏng)
+# CSM Notification Service 🔔
 
-## 📌 Tổng quan kiến trúc (C3 Architectural Specification)
-`csm-notification-service` đảm nhiệm việc lắng nghe các sự kiện thông báo của hệ sinh thái CSM (ví dụ: `order_created`, thông báo xác nhận đơn hàng, gửi Email/SMS đến khách hàng).
+Nhận **sự kiện đơn hàng qua RabbitMQ**, lưu **thông báo trong ứng dụng** cho khách và danh sách **email đăng ký nhận tin** vào MySQL (`csm_notification`). Khởi động lại không mất dữ liệu.
 
-> ⚠️ **LƯU Ý QUAN TRỌNG VỀ KIẾN TRÚC MÔ PHỎNG:**
-> - Hiện tại, dịch vụ hoạt động theo cơ chế **MÔ PHỎNG (Simulation)** qua giao thức HTTP REST/in-memory handler thay vì kết nối đến cụm RabbitMQ/Kafka thực tế.
-> - Thiết kế này được áp dụng có chủ đích nhằm tối ưu tài nguyên phát triển cục bộ và đơn giản hóa môi trường kiểm thử/chạy dev mà không cần phải dựng cụm message broker RabbitMQ độc lập.
-> - Khi hệ thống chuyển sang môi trường production quy mô lớn, endpoint `POST /notifications/events` sẽ được thay thế bằng AMQP consumer lắng nghe topic exchange từ RabbitMQ cluster mà không làm thay đổi luồng nghiệp vụ của các dịch vụ khác.
+## Luồng sự kiện
 
-## 📡 API Endpoints
-- `GET /notifications/health`: Kiểm tra trạng thái hoạt động (trả về `{ "status": "ok", "service": "notification-service", "mode": "simulation" }`).
-- `POST /notifications/events`: Nhận sự kiện thông báo (`event`, `payload`), mô phỏng gửi email và SMS bất đồng bộ.
+```
+order-service ── ghi outbox_events cùng transaction với đơn ──► relay (confirm channel)
+   ──► exchange csm.events (topic, durable) ── order.* ──► queue notification.order-events (durable)
+         ├─ xử lý xong ──────────────► ack
+         ├─ lỗi tạm thời ────────────► notification.order-events.retry (hết hạn) ──► quay lại queue chính
+         └─ lỗi vĩnh viễn / quá N lần ► notification.order-events.dlq
+```
+
+| Sự kiện (routing key) | Thông báo tạo ra |
+| :--- | :--- |
+| `order.created` | Đặt hàng thành công (COD: đã tiếp nhận; online: nhắc thanh toán) |
+| `order.status_changed` → `CONFIRMED` / `PAID` / `DELIVERING` / `SHIPPED` / `CANCELLED` | Đã xác nhận / Đã nhận thanh toán / Đang giao / Giao thành công / Đã huỷ (nhắc hoàn tiền nếu đơn đã trả tiền) |
+
+- **Idempotent:** `notifications.event_id` là UNIQUE (= `messageId`), nhận trùng chỉ tạo 1 thông báo.
+- **Ack thủ công** sau khi đã ghi MySQL; bản sao sang retry/DLQ chờ broker xác nhận rồi mới ack bản gốc.
+- **Tự kết nối lại** RabbitMQ (backoff mũ). Thiếu `RABBITMQ_URL` thì service vẫn chạy API nhưng không nhận sự kiện.
+
+## API (đi qua API Gateway `/api/v1`)
+
+| Method | Đường dẫn | Quyền | Mô tả |
+| :--- | :--- | :--- | :--- |
+| GET | `/notifications/health` | công khai | Trạng thái service và kết nối RabbitMQ |
+| GET | `/notifications/my?limit=20&unread=true` | đăng nhập | Thông báo của chính mình (mới nhất trước) + `unread` |
+| GET | `/notifications/my/unread-count` | đăng nhập | Số thông báo chưa đọc |
+| PATCH | `/notifications/my/read-all` | đăng nhập | Đánh dấu tất cả đã đọc |
+| PATCH | `/notifications/:id/read` | đăng nhập (chủ thông báo) | Đánh dấu một thông báo đã đọc |
+| POST | `/notifications/newsletter/subscribe` | công khai | Đăng ký nhận tin `{ email }` |
+| GET | `/notifications/newsletter/subscribers` | ADMIN | Danh sách email đăng ký |
+
+## Biến môi trường
+
+`NOTIFICATION_DB_URL`, `RABBITMQ_URL`, `RABBITMQ_PREFETCH` (10), `RABBITMQ_RETRY_DELAY_MS` (10000), `RABBITMQ_MAX_RETRIES` (5), `INTERNAL_SECRET`.

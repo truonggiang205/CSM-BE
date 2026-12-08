@@ -1,0 +1,102 @@
+# ==============================================================================
+# CSM - CẤU HÌNH PRODUCTION CHO VPS (ghi đè lên docker-compose.yml)
+#
+# Chạy:  docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# (scripts/deploy/deploy.sh đã gói sẵn lệnh này.)
+#
+# Khác với bản dev:
+#   - Không build trên VPS: kéo image đã build sẵn từ GitHub Container Registry
+#     (GitHub Actions build ở workflow deploy.yml của CSM-BE và CSM-FE).
+#   - Chỉ Caddy mở cổng 80/443 ra Internet (HTTPS tự động Let's Encrypt).
+#     MySQL / API Gateway chỉ mở ở 127.0.0.1 để chạy seed trên VPS; các service khác không mở cổng.
+#   - FE và API chung 1 tên miền: /api/* và /uploads/* -> api-gateway, còn lại -> frontend
+#     => không cần CORS, FE build một lần dùng cho mọi tên miền (VITE_API_URL=/api/v1).
+#   - MySQL cấu hình gọn cho VPS RAM 2-4GB.
+# Cần Docker Compose >= 2.24 (hỗ trợ !reset / !override).
+# ==============================================================================
+
+volumes:
+  caddy_data:
+    driver: local
+  caddy_config:
+    driver: local
+
+services:
+  mysql:
+    command:
+      - --innodb-buffer-pool-size=256M
+      - --performance-schema=OFF
+      - --max-connections=200
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    ports: !override
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+
+  auth-service:
+    image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-auth-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
+
+  product-service:
+    image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-product-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
+
+  inventory-service:
+    image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-inventory-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
+
+  order-service:
+    image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-order-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
+
+  payment-service:
+    image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-payment-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
+
+  notification-service:
+    image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-notification-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
+
+  discount-service:
+    image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-discount-service:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
+
+  api-gateway:
+    image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-api-gateway:${IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !override
+      - "127.0.0.1:${PORT:-8000}:${PORT:-8000}"
+
+  frontend:
+    image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-frontend:${FRONTEND_IMAGE_TAG:-latest}
+    build: !reset null
+    ports: !reset []
+
+  # ==========================================
+  # 10. CADDY - reverse proxy + HTTPS tự động (cổng duy nhất mở ra Internet)
+  # ==========================================
+  caddy:
+    image: caddy:2-alpine
+    container_name: csm-caddy
+    restart: always
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?Vui lòng cấu hình SITE_DOMAIN trong .env (vd 203.0.113.10.sslip.io)}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./infrastructure/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api-gateway
+      - frontend
+    networks:
+      - csm-network

@@ -1,0 +1,33 @@
+# ==============================================================================
+# CSM - CHẠY TRÊN MÁY CÁ NHÂN + CLOUDFLARE TUNNEL (link HTTPS công khai miễn phí để demo)
+#
+# Cách dùng dễ nhất (PowerShell):  .\scripts\deploy\tunnel.ps1
+# Hướng dẫn: docs/huong-dan-cloudflare-tunnel.md
+#
+# - Frontend build với VITE_API_URL=/api/v1: nginx của FE tự chuyển /api và /uploads sang api-gateway,
+#   nên chỉ cần 1 địa chỉ (http://localhost:3000 hoặc link trycloudflare) là chạy đủ web + API + ảnh.
+# - cloudflared mở "Quick Tunnel": không cần tài khoản Cloudflare, không cần mở port modem.
+#   Link dạng https://<chu-ngau-nhien>.trycloudflare.com, ĐỔI mỗi lần container cloudflared khởi động lại.
+# - TUNNEL_URL (script tunnel.ps1 tự đặt) để trang thanh toán mô phỏng chuyển hướng đúng link công khai.
+# ==============================================================================
+
+services:
+  frontend:
+    build:
+      args:
+        VITE_API_URL: /api/v1
+
+  payment-service:
+    environment:
+      PUBLIC_GATEWAY_URL: ${TUNNEL_URL:-http://localhost:3000}
+      FRONTEND_URL: ${TUNNEL_URL:-http://localhost:3000}
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: csm-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://frontend:80
+    depends_on:
+      - frontend
+    networks:
+      - csm-network

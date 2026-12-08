@@ -11,6 +11,8 @@ import { JwtModule } from '@nestjs/jwt';
 import { StoreSetting } from './entities/store-setting.entity';
 import { StoreSettingsService } from './settings/store-settings.service';
 import { StoreSettingsController } from './settings/store-settings.controller';
+import { OutboxEvent } from './entities/outbox-event.entity';
+import { OrderEventsService } from './messaging/order-events.service';
 
 @Module({
   imports: [
@@ -28,7 +30,7 @@ import { StoreSettingsController } from './settings/store-settings.controller';
       useFactory: (configService: ConfigService) => ({
         type: 'mysql',
         url: configService.getOrThrow<string>('ORDER_DB_URL'),
-        entities: [Order, OrderItem, OrderReview, StoreSetting],
+        entities: [Order, OrderItem, OrderReview, StoreSetting, OutboxEvent],
         synchronize:
           configService.get<string>('NODE_ENV') === 'development' ||
           configService.get<string>('DB_SYNC') === 'true',
@@ -41,7 +43,7 @@ import { StoreSettingsController } from './settings/store-settings.controller';
 
       inject: [ConfigService],
     }),
-    TypeOrmModule.forFeature([Order, OrderItem, OrderReview, StoreSetting]),
+    TypeOrmModule.forFeature([Order, OrderItem, OrderReview, StoreSetting, OutboxEvent]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
@@ -51,6 +53,6 @@ import { StoreSettingsController } from './settings/store-settings.controller';
     }),
   ],
   controllers: [OrderController, StoreSettingsController, ProofFileController],
-  providers: [StoreSettingsService],
+  providers: [StoreSettingsService, OrderEventsService],
 })
 export class AppModule {}

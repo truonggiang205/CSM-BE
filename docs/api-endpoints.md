@@ -120,9 +120,16 @@ Quyền truy cập được xác định chính xác theo mã nguồn thực t�
 
 ---
 
-## 6. Notification Service (`/api/v1/notifications`, Port 3006 - Mô Phỏng)
+## 6. Notification Service (`/api/v1/notifications`, Port 3006 - consumer RabbitMQ)
+
+Sự kiện đơn hàng **không** đi qua HTTP: `order-service` publish `order.created` / `order.status_changed` lên exchange `csm.events` (RabbitMQ), notification-service tiêu thụ ở queue `notification.order-events` và lưu thông báo vào `csm_notification`.
 
 | Method | Đường dẫn API | Quyền truy cập | Tham số / Body chính | Mã HTTP phản hồi | Mô tả nghiệp vụ & Ghi chú bảo mật |
 | :--- | :--- | :--- | :--- | :---: | :--- |
 | `GET` | `/api/v1/notifications/health` | **Public** | Không | `200` | Healthcheck Notification Service |
-| `POST` | `/api/v1/notifications/events` | **Nội bộ** | Body: `event`, `payload` | `200`, `201` | Nhận và mô phỏng in-memory các sự kiện tạo đơn hàng (`order_created`), trạng thái thanh toán và cập nhật đơn hàng. |
+| `GET` | `/api/v1/notifications/my` | **Đăng nhập** | Query: `limit` (≤ 50, mặc định 20), `unread=true` | `200`, `401` | Thông báo của chính người đang đăng nhập (lọc theo `x-user-id` gateway gắn từ JWT), mới nhất trước, kèm `unread`. |
+| `GET` | `/api/v1/notifications/my/unread-count` | **Đăng nhập** | Không | `200`, `401` | Số thông báo chưa đọc (cho chuông thông báo). |
+| `PATCH` | `/api/v1/notifications/my/read-all` | **Đăng nhập** | Không | `200`, `401` | Đánh dấu tất cả thông báo của mình đã đọc. |
+| `PATCH` | `/api/v1/notifications/:id/read` | **Đăng nhập** (chủ thông báo) | Path: `id` | `200`, `401`, `404` | Đánh dấu một thông báo đã đọc; thông báo của người khác trả `404`. |
+| `POST` | `/api/v1/notifications/newsletter/subscribe` | **Public** | Body: `email` | `201`, `400` | Đăng ký nhận tin, lưu MySQL (UNIQUE email), đăng ký lại báo `alreadySubscribed: true`. |
+| `GET` | `/api/v1/notifications/newsletter/subscribers` | **ADMIN** | Không | `200`, `403` | Danh sách email đăng ký nhận tin. |
