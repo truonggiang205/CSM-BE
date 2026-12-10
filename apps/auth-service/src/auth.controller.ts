@@ -33,6 +33,12 @@ import { SendRegisterOtpDto } from './dto/send-register-otp.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { UpdateUserLockDto } from './dto/update-user-lock.dto';
+import { CreateStaffAccountDto } from './dto/create-staff-account.dto';
+import { UpdateUserRoleDto } from './dto/update-user-role.dto';
+
+function requesterOf(req: any) {
+  return { id: req.user.sub || req.user.id, role: req.user?.role, branch_id: req.user?.branch_id ?? null };
+}
 
 @Controller('auth')
 export class AuthController {
@@ -124,6 +130,20 @@ export class AuthController {
   @Get('users')
   getUsers(@Req() req: any, @Query('role') role?: string) {
     return this.authService.getUsers(req.user?.role, role);
+  }
+
+  /** Tạo tài khoản nhân sự: ADMIN tạo quản lý/nhân viên mọi chi nhánh, quản lý tạo nhân viên chi nhánh mình */
+  @UseGuards(AuthGuard)
+  @Post('users')
+  createStaffAccount(@Req() req: any, @Body() body: CreateStaffAccountDto) {
+    return this.authService.createStaffAccount(requesterOf(req), body);
+  }
+
+  /** Đổi vai trò / chi nhánh: ADMIN với mọi tài khoản (trừ ADMIN), quản lý với nhân viên chi nhánh mình */
+  @UseGuards(AuthGuard)
+  @Patch('users/:id/role')
+  updateUserRole(@Req() req: any, @Param('id') id: string, @Body() body: UpdateUserRoleDto) {
+    return this.authService.updateUserRole(requesterOf(req), id, body);
   }
 
   /** Chỉ ADMIN mới có quyền khoá hoặc mở khoá tài khoản người dùng */

@@ -20,6 +20,14 @@ import { RefreshToken } from './entities/refresh-token.entity';
 import { EmailVerification } from './entities/email-verification.entity';
 import { saveAvatar, removeAvatarFile } from './utils/avatar-storage';
 import { isMailConfigured, sendOtpEmail } from './utils/mailer';
+import { assertBranchActive } from './utils/branch-lookup';
+
+/** Người đang thao tác (lấy từ access token) */
+export interface Requester {
+  id: string;
+  role?: UserRole;
+  branch_id?: string | null;
+}
 
 export interface JwtPayload {
   sub: string;
@@ -657,5 +665,144 @@ export class AuthService {
       message: isLocked ? 'Đã khoá tài khoản thành công' : 'Đã mở khoá tài khoản thành công',
       user: this.toPublicUser(saved),
     };
+  }
+  /** Tách riêng để unit test thay thế được (gọi sang inventory-service) */
+  protected async assertBranch(branchId: string): Promise<void> {
+    await assertBranchActive(branchId);
+  }
+
+  /**
+   * Tạo tài khoản nhân sự:
+   * - ADMIN: tạo BRANCH_MANAGER hoặc STAFF cho bất kỳ chi nhánh nào.
+   * - BRANCH_MANAGER: chỉ tạo STAFF cho chi nhánh của chính mình.
+   * - STAFF / CUSTOMER: không được tạo tài khoản.
+   */
+  async createStaffAccount(
+    requester: Requester,
+    body: { email?: string; password?: string; role?: string; branch_id?: string; fullName?: string; phone?: string },
+  ) {
+    const role = body.role as UserRole;
+    if (role !== UserRole.STAFF && role !== UserRole.BRANCH_MANAGER) {
+      throw new BadRequestException('Vai trò chỉ được là nhân viên (STAFF) hoặc quản lý chi nhánh (BRANCH_MANAGER)');
+    }
+    const branchId = this.resolveBranchForStaff(requester, role, body.branch_id);
+
+    if (!body.email || typeof body.email !== 'string' || !body.email.includes('@')) {
+      throw new BadRequestException('Email không hợp lệ');
+    }
+    if (!body.password || typeof body.password !== 'string' || body.password.length < 6) {
+      throw new BadRequestException('Mật khẩu phải có độ dài ít nhất 6 ký tự');
+    }
+    assertPasswordBytes(body.password);
+    const phone = normalizePhone(body.phone);
+    if (phone && !PHONE_REGEX.test(phone)) {
+      throw new BadRequestException('Số điện thoại không hợp lệ (bắt đầu bằng 0 hoặc +84, 10–11 chữ số)');
+    }
+
+    const email = body.email.trim().toLowerCase();
+    if (await this.userRepository.findOne({ where: { email } })) {
+      throw new ConflictException('Email đã được sử dụng');
+    }
+    await this.assertBranch(branchId);
+
+    const password_hash = await bcrypt.hash(body.password, await bcrypt.genSalt(10));
+    const user = this.userRepository.create({
+      email,
+      password_hash,
+      role,
+      branch_id: branchId,
+      full_name: normalizeName(body.fullName),
+      phone,
+    });
+    let saved: User;
+    try {
+      saved = await this.userRepository.save(user);
+    } catch (err) {
+      if (isDuplicateEntryError(err)) {
+        throw new ConflictException('Email đã được sử dụng');
+      }
+      throw err;
+    }
+    return {
+      message: role === UserRole.BRANCH_MANAGER ? 'Đã tạo tài khoản quản lý chi nhánh' : 'Đã tạo tài khoản nhân viên',
+      user: this.toPublicUser(saved),
+    };
+  }
+
+  /**
+   * Đổi vai trò / chi nhánh của một tài khoản:
+   * - ADMIN: đổi bất kỳ tài khoản nào (trừ ADMIN và chính mình) thành CUSTOMER / STAFF / BRANCH_MANAGER ở bất kỳ chi nhánh nào.
+   * - BRANCH_MANAGER: chỉ với nhân viên (STAFF) thuộc chi nhánh của mình, giữ là STAFF hoặc thu hồi về CUSTOMER.
+   * Sau khi đổi, mọi phiên đăng nhập của người đó bị thu hồi để token mang quyền cũ không dùng tiếp được.
+   */
+  async updateUserRole(requester: Requester, targetUserId: string, body: { role?: string; branch_id?: string }) {
+    if (requester.role !== UserRole.ADMIN && requester.role !== UserRole.BRANCH_MANAGER) {
+      throw new ForbiddenException('Bạn không có quyền phân quyền tài khoản');
+    }
+    if (requester.id === targetUserId) {
+      throw new BadRequestException('Không thể tự đổi vai trò của chính bạn');
+    }
+    const role = body.role as UserRole;
+    if (![UserRole.CUSTOMER, UserRole.STAFF, UserRole.BRANCH_MANAGER].includes(role)) {
+      throw new BadRequestException('Vai trò chỉ được là CUSTOMER, STAFF hoặc BRANCH_MANAGER');
+    }
+
+    const target = await this.findUserOrThrow(targetUserId);
+    if (target.role === UserRole.ADMIN) {
+      throw new ForbiddenException('Không thể đổi vai trò của quản trị viên');
+    }
+    if (requester.role === UserRole.BRANCH_MANAGER) {
+      if (target.role !== UserRole.STAFF || !requester.branch_id || target.branch_id !== requester.branch_id) {
+        throw new ForbiddenException('Quản lý chi nhánh chỉ được phân quyền cho nhân viên thuộc chi nhánh của mình');
+      }
+    }
+
+    let branchId: string | null = null;
+    if (role === UserRole.CUSTOMER) {
+      if (requester.role === UserRole.BRANCH_MANAGER && body.branch_id) {
+        throw new BadRequestException('Khách hàng không thuộc chi nhánh nào');
+      }
+    } else {
+      branchId = this.resolveBranchForStaff(requester, role, body.branch_id);
+      if (branchId !== target.branch_id) {
+        await this.assertBranch(branchId);
+      }
+    }
+
+    const changed = target.role !== role || (target.branch_id || null) !== branchId;
+    target.role = role;
+    target.branch_id = branchId as any;
+    const saved = changed ? await this.userRepository.save(target) : target;
+    if (changed) {
+      await this.revokeAllSessions(target.id);
+    }
+    return {
+      message: changed ? 'Đã cập nhật vai trò tài khoản' : 'Vai trò không thay đổi',
+      user: this.toPublicUser(saved),
+    };
+  }
+
+  /** Kiểm tra quyền gán vai trò nhân sự và trả về chi nhánh hợp lệ */
+  private resolveBranchForStaff(requester: Requester, role: UserRole, rawBranchId?: string): string {
+    const branchId = typeof rawBranchId === 'string' ? rawBranchId.trim() : '';
+    if (requester.role === UserRole.ADMIN) {
+      if (!branchId) {
+        throw new BadRequestException('Vui lòng chọn chi nhánh cho nhân viên / quản lý');
+      }
+      return branchId;
+    }
+    if (requester.role === UserRole.BRANCH_MANAGER) {
+      if (role !== UserRole.STAFF) {
+        throw new ForbiddenException('Quản lý chi nhánh chỉ được tạo / gán vai trò nhân viên (STAFF)');
+      }
+      if (!requester.branch_id) {
+        throw new ForbiddenException('Tài khoản quản lý chưa được gán chi nhánh');
+      }
+      if (branchId && branchId !== requester.branch_id) {
+        throw new ForbiddenException('Quản lý chi nhánh chỉ được gán nhân viên vào chi nhánh của mình');
+      }
+      return requester.branch_id;
+    }
+    throw new ForbiddenException('Bạn không có quyền tạo hoặc phân quyền tài khoản');
   }
 }
