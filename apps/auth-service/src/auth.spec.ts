@@ -565,6 +565,147 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
     });
   });
 
+  describe('4d. Tạo tài khoản nhân sự và phân quyền theo chi nhánh', () => {
+    const admin = { id: 'adm-01', role: UserRole.ADMIN, branch_id: null };
+    const managerQ1 = { id: 'mgr-01', role: UserRole.BRANCH_MANAGER, branch_id: 'br-01' };
+    const staffQ1 = { id: 'stf-01', role: UserRole.STAFF, branch_id: 'br-01' };
+    let branchCheck: jest.SpyInstance;
+
+    const addUser = (id: string, role: UserRole, branch_id: string | null) =>
+      mockUsers.push({
+        id,
+        email: `${id}@csm.vn`,
+        password_hash: 'x',
+        role,
+        branch_id: branch_id as any,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+    beforeEach(() => {
+      addUser('adm-01', UserRole.ADMIN, null);
+      addUser('mgr-01', UserRole.BRANCH_MANAGER, 'br-01');
+      addUser('stf-01', UserRole.STAFF, 'br-01');
+      addUser('stf-02', UserRole.STAFF, 'br-02');
+      addUser('cus-01', UserRole.CUSTOMER, null);
+      branchCheck = jest
+        .spyOn(authService as any, 'assertBranch')
+        .mockImplementation(async (id: any) => {
+          if (id === 'br-99') throw new BadRequestException('Chi nhánh "br-99" không tồn tại');
+        });
+    });
+
+    const newAccount = (extra: Record<string, any>) => ({
+      email: 'NV.Moi@csm.vn',
+      password: 'Staff@123',
+      fullName: '  Nguyễn  Văn A ',
+      ...extra,
+    });
+
+    it('ADMIN tạo quản lý cho chi nhánh bất kỳ -> lưu đúng vai trò, chi nhánh, đăng nhập được', async () => {
+      const res = await authService.createStaffAccount(admin, newAccount({ role: 'BRANCH_MANAGER', branch_id: 'br-02' }));
+      expect(res.user).toMatchObject({ email: 'nv.moi@csm.vn', role: 'BRANCH_MANAGER', branch_id: 'br-02' });
+      expect(branchCheck).toHaveBeenCalledWith('br-02');
+      await expect(authService.login({ email: 'nv.moi@csm.vn', password: 'Staff@123' })).resolves.toHaveProperty(
+        'accessToken',
+      );
+    });
+
+    it('ADMIN tạo nhân viên nhưng thiếu chi nhánh / chi nhánh không tồn tại -> BadRequest', async () => {
+      await expect(authService.createStaffAccount(admin, newAccount({ role: 'STAFF' }))).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(
+        authService.createStaffAccount(admin, newAccount({ role: 'STAFF', branch_id: 'br-99' })),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('Không ai tạo được tài khoản ADMIN hay CUSTOMER qua API này', async () => {
+      await expect(
+        authService.createStaffAccount(admin, newAccount({ role: 'ADMIN', branch_id: 'br-01' })),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        authService.createStaffAccount(admin, newAccount({ role: 'CUSTOMER', branch_id: 'br-01' })),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('Quản lý tạo nhân viên -> tự gán chi nhánh của quản lý', async () => {
+      const res = await authService.createStaffAccount(managerQ1, newAccount({ role: 'STAFF' }));
+      expect(res.user).toMatchObject({ role: 'STAFF', branch_id: 'br-01' });
+    });
+
+    it('Quản lý tạo quản lý khác hoặc nhân viên chi nhánh khác -> Forbidden', async () => {
+      await expect(
+        authService.createStaffAccount(managerQ1, newAccount({ role: 'BRANCH_MANAGER' })),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        authService.createStaffAccount(managerQ1, newAccount({ role: 'STAFF', branch_id: 'br-02' })),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('Nhân viên / khách hàng không được tạo tài khoản', async () => {
+      await expect(authService.createStaffAccount(staffQ1, newAccount({ role: 'STAFF' }))).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(
+        authService.createStaffAccount({ id: 'cus-01', role: UserRole.CUSTOMER }, newAccount({ role: 'STAFF' })),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('Email đã tồn tại -> Conflict', async () => {
+      await expect(
+        authService.createStaffAccount(admin, newAccount({ email: 'cus-01@csm.vn', role: 'STAFF', branch_id: 'br-01' })),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('ADMIN nâng khách hàng thành quản lý chi nhánh -> các phiên cũ của người đó bị thu hồi', async () => {
+      const oldLogin = { refreshToken: '' };
+      mockUsers.find((u) => u.id === 'cus-01')!.password_hash = await bcrypt.hash('Cus@123', 4);
+      oldLogin.refreshToken = (await authService.login({ email: 'cus-01@csm.vn', password: 'Cus@123' })).refreshToken;
+      const res = await authService.updateUserRole(admin, 'cus-01', { role: 'BRANCH_MANAGER', branch_id: 'br-02' });
+      expect(res.user).toMatchObject({ role: 'BRANCH_MANAGER', branch_id: 'br-02' });
+      expect(mockSessions.every((r) => r.revoked_at)).toBe(true);
+    });
+
+    it('ADMIN đưa nhân viên về khách hàng -> bỏ chi nhánh', async () => {
+      const res = await authService.updateUserRole(admin, 'stf-02', { role: 'CUSTOMER', branch_id: 'br-02' });
+      expect(res.user).toMatchObject({ role: 'CUSTOMER' });
+      expect(res.user.branch_id ?? null).toBeNull();
+    });
+
+    it('Không đổi được vai trò của ADMIN hoặc của chính mình', async () => {
+      addUser('adm-02', UserRole.ADMIN, null);
+      await expect(authService.updateUserRole(admin, 'adm-02', { role: 'STAFF', branch_id: 'br-01' })).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(authService.updateUserRole(admin, 'adm-01', { role: 'STAFF', branch_id: 'br-01' })).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('Quản lý thu hồi quyền nhân viên chi nhánh mình được, chi nhánh khác / khách hàng thì không', async () => {
+      await expect(authService.updateUserRole(managerQ1, 'stf-01', { role: 'CUSTOMER' })).resolves.toHaveProperty(
+        'user.role',
+        'CUSTOMER',
+      );
+      await expect(authService.updateUserRole(managerQ1, 'stf-02', { role: 'CUSTOMER' })).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(
+        authService.updateUserRole(managerQ1, 'cus-01', { role: 'STAFF', branch_id: 'br-01' }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('Quản lý không nâng nhân viên lên quản lý, nhân viên không phân quyền được', async () => {
+      await expect(authService.updateUserRole(managerQ1, 'stf-01', { role: 'BRANCH_MANAGER' })).rejects.toThrow(
+        ForbiddenException,
+      );
+      await expect(authService.updateUserRole(staffQ1, 'cus-01', { role: 'STAFF' })).rejects.toThrow(
+        ForbiddenException,
+      );
+    });
+  });
+
   describe('5. Ảnh đại diện (Avatar)', () => {
     const PNG_BYTES = Buffer.concat([
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
