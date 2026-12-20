@@ -91,6 +91,8 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       # Chân email OTP lấy hotline/địa chỉ từ trang Cài đặt (order-service); website hiện trong email nếu có
       ORDER_SERVICE_URL: http://order-service:${ORDER_PORT:-3004}
+      # Kiểm tra chi nhánh khi tạo / phân quyền tài khoản nhân viên, quản lý
+      INVENTORY_SERVICE_URL: http://inventory-service:${INVENTORY_PORT:-3003}
       STORE_WEBSITE_URL: ${STORE_WEBSITE_URL:-}
       REGISTER_REQUIRE_EMAIL_OTP: ${REGISTER_REQUIRE_EMAIL_OTP:-true}
       # Ảnh đại diện lưu chung volume với ảnh sản phẩm để api-gateway phục vụ trực tiếp

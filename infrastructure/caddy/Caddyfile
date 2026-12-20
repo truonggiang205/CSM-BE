@@ -1,0 +1,28 @@
+# Caddy: tự xin chứng chỉ HTTPS Let's Encrypt cho SITE_DOMAIN (khai báo trong .env).
+# Cùng 1 tên miền cho cả FE và API nên trình duyệt không gặp lỗi CORS.
+{$SITE_DOMAIN} {
+	encode zstd gzip
+
+	# API Gateway: REST /api/v1/* và ảnh upload /uploads/*
+	@backend path /api/* /uploads/*
+	handle @backend {
+		reverse_proxy api-gateway:8000
+	}
+
+	# Còn lại: React SPA (nginx trong image frontend đã fallback về index.html)
+	handle {
+		reverse_proxy frontend:80
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
