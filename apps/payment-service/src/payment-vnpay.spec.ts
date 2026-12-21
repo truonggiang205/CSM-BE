@@ -8,7 +8,7 @@ jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 
 const ORDER_ID = '3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b';
-const SECRET = 'TESTSECRETKEY1234567890';
+const SECRET = 'k'.repeat(32);
 
 function signed(params: Record<string, string>) {
   return { ...params, vnp_SecureHash: signVnpay(buildSignData(params), SECRET) };

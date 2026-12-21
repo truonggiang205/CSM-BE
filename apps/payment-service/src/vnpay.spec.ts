@@ -12,7 +12,7 @@ import {
   verifyVnpayParams,
 } from './vnpay';
 
-const CFG = { tmnCode: 'TESTCODE', hashSecret: 'TESTSECRETKEY1234567890', payUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html' };
+const CFG = { tmnCode: 'TESTCODE', hashSecret: 'k'.repeat(32), payUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html' };
 const ORDER_ID = '3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b';
 
 /** Ký giống hệt mẫu Node.js chính thức của VNPay (sortObject + qs.stringify encode:false). */
