@@ -3,6 +3,15 @@ import { Request, Response } from 'express';
 import axios from 'axios';
 import * as jwt from 'jsonwebtoken';
 import { requireEnv } from '@csm/config';
+import {
+  VnpayConfig,
+  buildVnpayPaymentUrl,
+  getVnpayConfig,
+  isVnpaySuccess,
+  normalizeClientIp,
+  parseOrderIdFromTxnRef,
+  verifyVnpayParams,
+} from './vnpay';
 
 const getOrderServiceUrl = () => process.env.ORDER_SERVICE_URL || 'http://localhost:3004';
 const getInternalSecret = () => requireEnv('INTERNAL_SECRET');
@@ -10,6 +19,18 @@ const getPublicGatewayUrl = () => (process.env.PUBLIC_GATEWAY_URL || 'http://loc
 const getFrontendUrl = () => (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
 const getPaymentSimulationSecret = () => requireEnv('PAYMENT_SIMULATION_SECRET');
 const getJwtSecret = () => requireEnv('JWT_SECRET');
+const getPaymentTimeoutMinutes = () => {
+  const n = Number(process.env.ORDER_PAYMENT_TIMEOUT_MINUTES);
+  return Number.isFinite(n) && n > 0 ? n : 15;
+};
+const PAID_STATUSES = ['PAID', 'DELIVERING', 'SHIPPED'];
+
+/** Trang HTML nhỏ chuyển hướng về frontend (dùng thay cho 302 vì API Gateway tự đi theo redirect của axios). */
+export function renderRedirectHtml(targetUrl: string, message: string): string {
+  const safeUrl = escapeHtml(targetUrl);
+  const jsonUrl = JSON.stringify(targetUrl).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+  return `<!DOCTYPE html><html lang="vi"><head><meta charset="UTF-8"><meta http-equiv="refresh" content="0;url=${safeUrl}"><title>Đang chuyển hướng...</title></head><body style="font-family:sans-serif;text-align:center;padding:40px;color:#22312A"><p>${escapeHtml(message)}</p><p><a href="${safeUrl}">Bấm vào đây nếu trình duyệt không tự chuyển</a></p><script>window.location.replace(${jsonUrl});</script></body></html>`;
+}
 
 // Helper escape chuỗi an toàn chống XSS trong HTML
 export function escapeHtml(str: any): string {
@@ -61,7 +82,7 @@ export class PaymentController {
   async createPayment(
     @Body() body: { orderId: string; amount: number; method: string },
     @Req() req: Request,
-  ) {
+  ): Promise<Record<string, any>> {
     if (!body || !body.orderId) {
       throw new HttpException('orderId không được để trống', HttpStatus.BAD_REQUEST);
     }
@@ -105,6 +126,13 @@ export class PaymentController {
       } else if (userRole !== 'ADMIN' && userRole !== 'SYSTEM' && order.user_id !== userId) {
         throw new HttpException('Bạn không có quyền tạo thanh toán cho đơn hàng này', HttpStatus.FORBIDDEN);
       }
+    }
+
+    // Cổng VNPay thật (sandbox): dùng cho phương thức ATM / VNPAY khi đã cấu hình VNPAY_TMN_CODE + VNPAY_HASH_SECRET
+    const method = String(body.method || '').toUpperCase();
+    const vnpayConfig = getVnpayConfig();
+    if (vnpayConfig && (method === 'ATM' || method === 'VNPAY')) {
+      return this.createVnpayPayment(vnpayConfig, body, req);
     }
 
     console.log(`[PaymentService] Yêu cầu tạo thanh toán cho Order: ${body.orderId}, Method: ${body.method}`);
@@ -320,6 +348,122 @@ export class PaymentController {
       idempotent: Boolean(result.idempotent),
       details: result,
     };
+  }
+
+  private async fetchOrder(orderId: string): Promise<any | null> {
+    try {
+      const orderRes = await axios.get(`${getOrderServiceUrl()}/orders/${encodeURIComponent(orderId)}`, {
+        headers: { 'x-internal-secret': getInternalSecret() },
+      });
+      return orderRes.data || null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Tạo URL thanh toán VNPay có chữ ký HMAC-SHA512; số tiền luôn lấy từ đơn hàng, không tin số tiền client gửi
+  private async createVnpayPayment(cfg: VnpayConfig, body: { orderId: string }, req: Request) {
+    const order = await this.fetchOrder(body.orderId);
+    if (!order) {
+      throw new HttpException(`Không tìm thấy đơn hàng ${body.orderId}`, HttpStatus.NOT_FOUND);
+    }
+    if (String(order.payment_method || '').toUpperCase() === 'COD') {
+      throw new HttpException('Không thể thanh toán trực tuyến cho đơn hàng COD', HttpStatus.BAD_REQUEST);
+    }
+    if (order.status !== 'PENDING') {
+      throw new HttpException(`Đơn hàng đang ở trạng thái ${order.status}, không thể thanh toán`, HttpStatus.BAD_REQUEST);
+    }
+    const amount = Math.round(Number(order.total_amount));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new HttpException('Số tiền đơn hàng không hợp lệ', HttpStatus.BAD_REQUEST);
+    }
+
+    const { url, txnRef } = buildVnpayPaymentUrl(cfg, {
+      orderId: body.orderId,
+      amount,
+      ipAddr: normalizeClientIp((req.headers['x-forwarded-for'] as string) || req.ip),
+      returnUrl: `${getPublicGatewayUrl()}/api/v1/payments/vnpay/return`,
+      expireMinutes: getPaymentTimeoutMinutes(),
+    });
+
+    console.log(`[PaymentService] Tạo link VNPay cho Order ${body.orderId}, TxnRef ${txnRef}, số tiền ${amount}`);
+    return {
+      success: true,
+      message: 'Đã tạo link thanh toán VNPay',
+      provider: 'VNPAY',
+      paymentUrl: url,
+      txnRef,
+    };
+  }
+
+  // Ghi nhận thanh toán VNPay: đối chiếu số tiền rồi chuyển đơn sang PAID (idempotent)
+  private async confirmVnpayPayment(orderId: string, vnpAmount: number) {
+    const order = await this.fetchOrder(orderId);
+    if (!order) {
+      throw new HttpException(`Không tìm thấy đơn hàng ${orderId}`, HttpStatus.NOT_FOUND);
+    }
+    if (Math.round(Number(order.total_amount)) * 100 !== Number(vnpAmount)) {
+      throw new HttpException('Số tiền thanh toán không khớp với đơn hàng', HttpStatus.BAD_REQUEST);
+    }
+    return this.processPaymentSuccess(orderId);
+  }
+
+  // Return URL: VNPay chuyển trình duyệt của khách về đây sau khi thanh toán
+  @Get('vnpay/return')
+  async vnpayReturn(@Query() query: Record<string, any>, @Res() res: Response) {
+    const cfg = getVnpayConfig();
+    const orderId = parseOrderIdFromTxnRef(query?.vnp_TxnRef);
+    let result: 'success' | 'failed' | 'invalid' | 'error' = 'failed';
+
+    if (!cfg || !orderId || !verifyVnpayParams(query, cfg.hashSecret)) {
+      result = 'invalid';
+    } else if (isVnpaySuccess(query)) {
+      try {
+        await this.confirmVnpayPayment(orderId, Number(query.vnp_Amount));
+        result = 'success';
+      } catch (err: any) {
+        // IPN có thể đã ghi nhận trước (chạy song song) -> kiểm tra lại trạng thái đơn
+        const latest = await this.fetchOrder(orderId);
+        result = latest && PAID_STATUSES.includes(latest.status) ? 'success' : 'error';
+        console.error(`[PaymentService] VNPay return lỗi khi xác nhận đơn ${orderId}: ${err?.message}`);
+      }
+    }
+
+    const target = orderId
+      ? `${getFrontendUrl()}/orders/${encodeURIComponent(orderId)}?payment=${result}`
+      : `${getFrontendUrl()}/orders?payment=${result}`;
+    console.log(`[PaymentService] VNPay return TxnRef=${query?.vnp_TxnRef} code=${query?.vnp_ResponseCode} -> ${result}`);
+    return res.status(HttpStatus.OK).type('html').send(renderRedirectHtml(target, 'Đang quay lại cửa hàng...'));
+  }
+
+  // IPN: VNPay gọi máy chủ-máy chủ để báo kết quả; phản hồi theo mã RspCode của VNPay
+  @Get('vnpay/ipn')
+  async vnpayIpn(@Query() query: Record<string, any>) {
+    const cfg = getVnpayConfig();
+    if (!cfg) return { RspCode: '99', Message: 'VNPay is not configured' };
+    if (!verifyVnpayParams(query, cfg.hashSecret)) return { RspCode: '97', Message: 'Invalid signature' };
+
+    const orderId = parseOrderIdFromTxnRef(query?.vnp_TxnRef);
+    const order = orderId ? await this.fetchOrder(orderId) : null;
+    if (!order) return { RspCode: '01', Message: 'Order not found' };
+    if (Math.round(Number(order.total_amount)) * 100 !== Number(query.vnp_Amount)) {
+      return { RspCode: '04', Message: 'Invalid amount' };
+    }
+    if (order.status !== 'PENDING') return { RspCode: '02', Message: 'Order already confirmed' };
+
+    if (!isVnpaySuccess(query)) {
+      console.log(`[PaymentService] VNPay IPN: đơn ${orderId} thanh toán không thành công (code ${query.vnp_ResponseCode})`);
+      return { RspCode: '00', Message: 'Confirm Success' };
+    }
+
+    try {
+      await this.processPaymentSuccess(orderId as string);
+      console.log(`[PaymentService] VNPay IPN: đã ghi nhận thanh toán đơn ${orderId}, mã GD VNPay ${query.vnp_TransactionNo}`);
+      return { RspCode: '00', Message: 'Confirm Success' };
+    } catch (err: any) {
+      console.error(`[PaymentService] VNPay IPN lỗi đơn ${orderId}: ${err?.message}`);
+      return { RspCode: '99', Message: 'Unknown error' };
+    }
   }
 
   private async processPaymentSuccess(orderId: string) {

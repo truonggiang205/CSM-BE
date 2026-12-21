@@ -135,7 +135,7 @@ nano .env      # Ctrl+O, Enter để lưu; Ctrl+X để thoát
 - **Email OTP**: ở production hệ thống **không** hiện mã OTP ra màn hình. Muốn khách tự đăng ký được thì:
   - điền `SMTP_USER="ban@gmail.com"`, `SMTP_PASS="<App Password 16 ký tự>"`, `SMTP_FROM="CSM <ban@gmail.com>"` (App Password tạo ở *Tài khoản Google → Bảo mật → Mật khẩu ứng dụng*), **hoặc**
   - tạm đặt `REGISTER_REQUIRE_EMAIL_OTP="false"`.
-- **Thanh toán MoMo/VNPay mô phỏng** đang bật (`PAYMENT_SIMULATION="true"`) để demo.
+- **Thanh toán**: MoMo/ZaloPay dùng chế độ mô phỏng (`PAYMENT_SIMULATION="true"`). Phương thức **Thẻ ATM / VNPay** đi qua **cổng VNPay sandbox thật** khi điền `VNPAY_TMN_CODE` và `VNPAY_HASH_SECRET` (xem `docs/huong-dan-vnpay-sandbox.md`); để trống thì cũng quay về mô phỏng.
 - Muốn dùng lại mật khẩu dễ nhớ như README (`Admin@123456`…) cho buổi bảo vệ thì sửa các dòng `SEED_*_PASSWORD`, nhưng nhớ đây là web công khai trên Internet.
 
 ---
