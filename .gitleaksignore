@@ -1,0 +1,3 @@
+# Khóa giả trong unit test VNPay ở commit đầu của PR #60 (không phải bí mật thật; đã đổi sang 'k'.repeat(32))
+0f8ad163f326ce8ce92ff0c4917cc6e77f2fe1d9:apps/payment-service/src/vnpay.spec.ts:generic-api-key:15
+0f8ad163f326ce8ce92ff0c4917cc6e77f2fe1d9:apps/payment-service/src/payment-vnpay.spec.ts:generic-api-key:11

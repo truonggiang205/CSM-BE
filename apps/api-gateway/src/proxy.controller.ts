@@ -107,6 +107,11 @@ function isPublicEndpoint(method: string, pathUrl: string): boolean {
     return true;
   }
 
+  // 4. VNPay gọi lại (Return URL từ trình duyệt khách, IPN từ máy chủ VNPay) - xác thực bằng chữ ký HMAC, không có JWT
+  if (m === 'GET' && (normPath === '/payments/vnpay/return' || normPath === '/payments/vnpay/ipn')) {
+    return true;
+  }
+
   return false;
 }
 
