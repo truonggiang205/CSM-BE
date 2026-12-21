@@ -693,6 +693,8 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
           {
             headers: {
               'x-internal-secret': requireEnv('INTERNAL_SECRET'),
+              // Chuyển tiếp IP khách để cổng VNPay ghi nhận vnp_IpAddr
+              ...(req.headers?.['x-forwarded-for'] ? { 'x-forwarded-for': String(req.headers['x-forwarded-for']) } : {}),
             },
           },
         );

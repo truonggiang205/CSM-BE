@@ -879,6 +879,30 @@ export function setupSwagger(app: INestApplication): void {
       },
     },
 
+    '/api/v1/payments/vnpay/return': {
+      get: {
+        tags: ['6. Payments'],
+        summary: 'Return URL của VNPay sandbox (trình duyệt khách quay về sau khi thanh toán)',
+        description: 'Kiểm tra chữ ký HMAC-SHA512 (vnp_SecureHash), đối chiếu số tiền, nếu vnp_ResponseCode = 00 thì chuyển đơn PENDING -> CONFIRMED -> PAID (idempotent), rồi chuyển hướng về /orders/{orderId}?payment=success|failed|invalid|error. Công khai, không cần JWT.',
+        parameters: [
+          { name: 'vnp_TxnRef', in: 'query', required: true, schema: { type: 'string' }, description: '<orderId>-<hậu tố thời gian>' },
+          { name: 'vnp_Amount', in: 'query', required: true, schema: { type: 'string' } },
+          { name: 'vnp_ResponseCode', in: 'query', required: true, schema: { type: 'string' } },
+          { name: 'vnp_SecureHash', in: 'query', required: true, schema: { type: 'string' } },
+        ],
+        responses: { 200: { description: 'Trang HTML chuyển hướng về frontend' } },
+      },
+    },
+
+    '/api/v1/payments/vnpay/ipn': {
+      get: {
+        tags: ['6. Payments'],
+        summary: 'IPN của VNPay (máy chủ VNPay gọi máy chủ CSM báo kết quả giao dịch)',
+        description: 'Trả JSON { RspCode, Message } theo chuẩn VNPay: 00 thành công, 01 không thấy đơn, 02 đơn đã xác nhận, 04 sai số tiền, 97 sai chữ ký, 99 lỗi khác.',
+        responses: { 200: { description: '{ "RspCode": "00", "Message": "Confirm Success" }' } },
+      },
+    },
+
     '/api/v1/payments/simulate-success/{orderId}': {
       get: {
         tags: ['6. Payments'],
