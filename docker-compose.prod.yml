@@ -12,6 +12,8 @@
 #   - FE và API chung 1 tên miền: /api/* và /uploads/* -> api-gateway, còn lại -> frontend
 #     => không cần CORS, FE build một lần dùng cho mọi tên miền (VITE_API_URL=/api/v1).
 #   - MySQL cấu hình gọn cho VPS RAM 2-4GB.
+#   - Healthcheck chờ tối đa 180s lúc khởi động: lần đầu MySQL khởi tạo và các service chạy
+#     migration trên VPS ổ chậm có thể mất 1 phút, tránh báo 'unhealthy' nhầm.
 # Cần Docker Compose >= 2.24 (hỗ trợ !reset / !override).
 # ==============================================================================
 
@@ -31,47 +33,65 @@ services:
       - --collation-server=utf8mb4_unicode_ci
     ports: !override
       - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+    healthcheck:
+      start_period: 180s
 
   auth-service:
     image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-auth-service:${IMAGE_TAG:-latest}
     build: !reset null
     ports: !reset []
+    healthcheck:
+      start_period: 180s
 
   product-service:
     image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-product-service:${IMAGE_TAG:-latest}
     build: !reset null
     ports: !reset []
+    healthcheck:
+      start_period: 180s
 
   inventory-service:
     image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-inventory-service:${IMAGE_TAG:-latest}
     build: !reset null
     ports: !reset []
+    healthcheck:
+      start_period: 180s
 
   order-service:
     image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-order-service:${IMAGE_TAG:-latest}
     build: !reset null
     ports: !reset []
+    healthcheck:
+      start_period: 180s
 
   payment-service:
     image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-payment-service:${IMAGE_TAG:-latest}
     build: !reset null
     ports: !reset []
+    healthcheck:
+      start_period: 180s
 
   notification-service:
     image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-notification-service:${IMAGE_TAG:-latest}
     build: !reset null
     ports: !reset []
+    healthcheck:
+      start_period: 180s
 
   discount-service:
     image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-discount-service:${IMAGE_TAG:-latest}
     build: !reset null
     ports: !reset []
+    healthcheck:
+      start_period: 180s
 
   api-gateway:
     image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-api-gateway:${IMAGE_TAG:-latest}
     build: !reset null
     ports: !override
       - "127.0.0.1:${PORT:-8000}:${PORT:-8000}"
+    healthcheck:
+      start_period: 180s
 
   frontend:
     image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-frontend:${FRONTEND_IMAGE_TAG:-latest}

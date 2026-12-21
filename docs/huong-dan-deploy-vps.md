@@ -2,8 +2,6 @@
 
 Tài liệu này hướng dẫn từng bước đưa toàn bộ hệ thống CSM (8 service NestJS + MySQL + RabbitMQ + Frontend React) lên **một VPS Linux**, có **HTTPS miễn phí** và **tự động deploy** mỗi khi merge vào nhánh `main`.
 
-> 💡 Chỉ cần link để demo, không cần chạy 24/7 và không muốn tốn tiền? Xem [huong-dan-cloudflare-tunnel.md](huong-dan-cloudflare-tunnel.md) (chạy trên máy cá nhân, 10 phút là xong).
-
 > ⏱️ Làm lần đầu khoảng 45–60 phút. Những lần sau chỉ cần merge `dev → main` / `UI → main`, GitHub Actions sẽ tự deploy.
 
 ---
@@ -42,24 +40,21 @@ Các file liên quan trong repo:
 
 **Cấu hình tối thiểu**
 
-- Hệ điều hành **Ubuntu 22.04 hoặc 24.04**, kiến trúc x86_64 (amd64) hoặc ARM (arm64) đều được.
+- Hệ điều hành **Ubuntu 22.04 hoặc 24.04**, kiến trúc **x86_64 (amd64)** (image chỉ build cho x86).
 - **2 vCPU, 4GB RAM** là thoải mái. 2GB RAM vẫn chạy được nhờ 2GB swap mà script tạo sẵn, chỉ là khởi động chậm hơn.
 - Ổ đĩa ≥ 25GB.
 - Có **IP public**.
 
-> ☁️ **Miễn phí: Oracle Cloud Always Free (máy ARM Ampere A1)** → làm theo [huong-dan-oracle-cloud.md](huong-dan-oracle-cloud.md), xong quay lại mục 2.
-
 **Gợi ý nơi thuê** (giá/ưu đãi thay đổi theo thời điểm, nên kiểm tra lại trên trang chính thức):
 
-- **VPS Việt Nam** (Vietnix, AZDIGI, BizFly Cloud, Tino…): gói 2–4GB khoảng 100–200 nghìn/tháng, thanh toán bằng chuyển khoản, ping trong nước tốt. 👍 dễ nhất.
-- **[Azure for Students](https://azure.microsoft.com/free/students/)**: tín dụng miễn phí cho sinh viên, đăng ký bằng email trường, không cần thẻ.
-- **[GitHub Student Developer Pack](https://education.github.com/pack)**: có ưu đãi tín dụng của một số nhà cung cấp cloud (ví dụ DigitalOcean).
+- **Nhóm đang dùng: [BKNS Cheap VPS](https://www.bkns.vn/cloud-server/vps-gia-re.html), gói MMO4** (2 core, 4GB RAM, 40GB SSD, 150.000đ/tháng chưa VAT), thuê theo tháng, thanh toán MoMo. Khi đặt chọn hệ điều hành **Ubuntu 22 x64**.
+- Nhà cung cấp VPS Việt Nam khác (AZDIGI, Vietnix, Tino…) cũng được, miễn là Ubuntu x86_64 và ≥ 4GB RAM.
 
 Khi tạo VPS:
 
 1. Chọn Ubuntu 24.04 (hoặc 22.04).
 2. Đăng nhập bằng **SSH key** (khuyên dùng) hoặc mật khẩu root.
-3. Nếu nhà cung cấp có **Firewall / Security Group** riêng (Azure, AWS, Oracle…), mở cổng **22, 80, 443** (TCP) và **443 UDP**. Không mở 80/443 thì Caddy không xin được HTTPS.
+3. Nếu nhà cung cấp có **Firewall / Security Group** riêng (AWS, GCP…; VPS BKNS không có nên bỏ qua), mở cổng **22, 80, 443** (TCP) và **443 UDP**. Không mở 80/443 thì Caddy không xin được HTTPS.
 4. Ghi lại **IP public**, ví dụ `203.0.113.10`.
 
 ### Tạo SSH key trên máy Windows (nếu chưa có)
@@ -82,11 +77,11 @@ ssh root@203.0.113.10        # hoặc ssh ubuntu@... tuỳ nhà cung cấp
 
 ## 2. Cho GitHub build image lần đầu 📦
 
-Pipeline build image chạy khi code vào nhánh `main`.
+Pipeline build image (x86) chạy khi code vào nhánh `main`.
 
 1. Merge PR deploy này vào `dev` (BE) và `UI` (FE), test như thường lệ.
 2. Release `dev → main` (BE) và `UI → main` (FE) bằng merge commit như mọi lần.
-3. Vào tab **Actions** của từng repo, workflow **"CD Backend…"** / **"CD Frontend…"** sẽ chạy (build cả bản x86 và ARM). Lần đầu mất khoảng 10–15 phút. Job **Deploy lên VPS** sẽ ghi *"Chưa cấu hình secret VPS_HOST nên bỏ qua"*. Đúng như mong đợi ✅.
+3. Vào tab **Actions** của từng repo, workflow **"CD Backend…"** / **"CD Frontend…"** sẽ chạy. Lần đầu mất khoảng 10–15 phút. Job **Deploy lên VPS** sẽ ghi *"Chưa cấu hình secret VPS_HOST nên bỏ qua"*. Đúng như mong đợi ✅.
    - Muốn chạy lại bất kỳ lúc nào: tab Actions → chọn workflow → **Run workflow** → nhánh `main`.
 4. **Đặt các image thành Public** (chỉ làm 1 lần) để VPS kéo về không cần đăng nhập:
    - Vào `https://github.com/truonggiang205?tab=packages`, sẽ thấy 9 package: `csm-api-gateway`, `csm-auth-service`, `csm-product-service`, `csm-inventory-service`, `csm-order-service`, `csm-payment-service`, `csm-notification-service`, `csm-discount-service`, `csm-frontend`.
@@ -140,7 +135,7 @@ nano .env      # Ctrl+O, Enter để lưu; Ctrl+X để thoát
 - **Email OTP**: ở production hệ thống **không** hiện mã OTP ra màn hình. Muốn khách tự đăng ký được thì:
   - điền `SMTP_USER="ban@gmail.com"`, `SMTP_PASS="<App Password 16 ký tự>"`, `SMTP_FROM="CSM <ban@gmail.com>"` (App Password tạo ở *Tài khoản Google → Bảo mật → Mật khẩu ứng dụng*), **hoặc**
   - tạm đặt `REGISTER_REQUIRE_EMAIL_OTP="false"`.
-- **Thanh toán MoMo/VNPay mô phỏng** đang bật (`PAYMENT_SIMULATION="true"`) để demo.
+- **Thanh toán**: MoMo/ZaloPay dùng chế độ mô phỏng (`PAYMENT_SIMULATION="true"`). Phương thức **Thẻ ATM / VNPay** đi qua **cổng VNPay sandbox thật** khi điền `VNPAY_TMN_CODE` và `VNPAY_HASH_SECRET` (xem `docs/huong-dan-vnpay-sandbox.md`); để trống thì cũng quay về mô phỏng.
 - Muốn dùng lại mật khẩu dễ nhớ như README (`Admin@123456`…) cho buổi bảo vệ thì sửa các dòng `SEED_*_PASSWORD`, nhưng nhớ đây là web công khai trên Internet.
 
 ---
