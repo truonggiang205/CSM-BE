@@ -366,11 +366,19 @@ export class ProxyController {
     // Kiểm tra xem request có phải multipart/form-data không
     const isMultipart = req.headers['content-type']?.includes('multipart/form-data');
 
+    // Express đặt req.body = {} cả khi request không có thân. Nếu chuyển {} kèm content-length: 0 của client,
+    // service đọc phần thừa thành một request hỏng và trả 400 dù đã xử lý xong
+    const hasBody = Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'] !== undefined;
+    if (!isMultipart) {
+      delete headers['content-length']; // axios tự tính lại theo nội dung thực gửi
+      delete headers['transfer-encoding'];
+    }
+
     try {
       const response = await axios({
         method: req.method,
         url: targetUrl,
-        data: isMultipart ? req : (['GET', 'HEAD'].includes(req.method.toUpperCase()) ? undefined : req.body),
+        data: isMultipart ? req : (hasBody && !['GET', 'HEAD'].includes(req.method.toUpperCase()) ? req.body : undefined),
         params: req.query,
         headers,
         timeout: PROXY_TIMEOUT_MS,
