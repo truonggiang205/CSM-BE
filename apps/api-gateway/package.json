@@ -7,9 +7,5 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main"
-  },
-  "dependencies": {
-    "express-rate-limit": "^8.7.6",
-    "helmet": "^8.3.1"
   }
 }

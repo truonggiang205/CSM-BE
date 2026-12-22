@@ -45,7 +45,10 @@
     "bcryptjs": "^3.0.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^8.3.1",
     "mysql2": "3.25.0",
+    "nodemailer": "^11.0.0",
     "reflect-metadata": "^0.2.0",
     "rxjs": "^7.8.1",
     "typeorm": "^0.3.31"
