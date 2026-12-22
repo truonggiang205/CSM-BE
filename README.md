@@ -210,6 +210,21 @@ npm run seed      # chạy từ máy host, sau khi MySQL và các service đã l
 
 Seed tạo tài khoản demo, chi nhánh, danh mục, sản phẩm và tồn kho ban đầu. Seed **idempotent**: chạy lại chỉ cập nhật mật khẩu, vai trò, chi nhánh của tài khoản demo và gỡ khoá đăng nhập tạm thời nếu có. Dữ liệu nằm trong volume Docker nên giữ nguyên qua các lần `up --build`; chỉ cần seed lại khi DB trống (lần đầu, hoặc sau `docker compose down -v`).
 
+**Bộ dữ liệu demo đầy đủ** (đơn hàng, đánh giá, voucher, combo, Giờ Vàng, giao dịch thanh toán, thông báo) nạp thẳng vào MySQL, không cần service đang chạy:
+
+| Lệnh | Việc làm |
+|---|---|
+| `npm run seed:small` / `seed:full` / `seed:large` | Nạp khoảng 24 / 360 / 1.950 đơn cùng dữ liệu liên quan. Chạy lại không tạo trùng, không ghi đè sản phẩm đã sửa. Thêm `-- --sync-catalog` để lấy lại tên, giá, ảnh theo catalog. |
+| `npm run seed:verify` | Kiểm tra bảng, cột, tổng tiền đơn, sổ kho, quan hệ giữa các database. |
+| `npm run seed:verify-images` | Tải thử từng ảnh sản phẩm (cần Internet). |
+| `npm run seed:clean-anomalies` | **Chỉ liệt kê** sản phẩm, đơn hàng có giá bất thường. Thêm `-- --yes` để xoá. |
+| `npm run migration` | Chạy migration của cả 7 database. |
+
+- Đây là dữ liệu minh hoạ: khách hàng, đơn và đánh giá đều do script sinh ra, email dùng tên miền `example.com`. Không dùng số liệu này làm kết quả khảo sát hay thực nghiệm.
+- Trên máy chủ (`NODE_ENV=production` hoặc database ở máy khác), các lệnh nạp và xoá tự dừng. Sao lưu bằng `scripts/deploy/backup-db.sh` rồi mới thêm `-- --allow-production`.
+- Tên, giá và ảnh trong `mm-verified-products.json` tham khảo từ trang MM Mega Market ngày 22/12/2026. Ảnh tải trực tiếp từ trang gốc và thuộc về chủ sở hữu, chỉ dùng cho demo học tập.
+- Đơn `PENDING` sẽ tự huỷ sau 15 phút khi `order-service` chạy, đúng quy tắc hết hạn thanh toán.
+
 > ⚠️ Không chạy seed bên trong container `api-gateway` (image không có thư mục `scripts/` và `.env`).
 
 ### 4.6. Mở ứng dụng

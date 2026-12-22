@@ -1,8 +1,9 @@
-import { DataSource } from 'typeorm';
+import 'reflect-metadata';
 import * as bcrypt from 'bcryptjs';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 import { User, UserRole } from './entities/user.entity';
+import { AuthDataSource } from './data-source';
 
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 if (!process.env.AUTH_DB_URL) {
@@ -54,22 +55,13 @@ const seedUsers = [
 ];
 
 async function runSeed() {
-  const dbUrl = process.env.AUTH_DB_URL;
-  if (!dbUrl) {
-    console.error('❌ Thiếu biến môi trường bắt buộc: AUTH_DB_URL');
-    process.exit(1);
-  }
-  const hasSsl = dbUrl.includes('ssl-mode=REQUIRED');
-
-  const dataSource = new DataSource({
-    type: 'mysql',
-    url: dbUrl,
-    entities: [User],
-    synchronize: true,
-    ssl: hasSsl ? { rejectUnauthorized: false } : false,
-  });
+  const dataSource = AuthDataSource;
 
   await dataSource.initialize();
+  const applied = await dataSource.runMigrations();
+  if (applied.length > 0) {
+    console.log(`Applied ${applied.length} Auth migrations: ${applied.map((m) => m.name).join(', ')}`);
+  }
   console.log('Connected to Auth DB. Seeding users...');
 
   const userRepo = dataSource.getRepository(User);
