@@ -1,4 +1,4 @@
-import { isInternalOnlyPath } from './proxy.controller';
+import { isInternalOnlyPath, isPublicEndpoint } from './proxy.controller';
 
 describe('API Gateway chặn endpoint nội bộ', () => {
   it.each([
@@ -19,4 +19,12 @@ describe('API Gateway chặn endpoint nội bộ', () => {
     'cho qua %s',
     (path) => expect(isInternalOnlyPath(path)).toBe(false),
   );
+});
+
+describe('API Gateway cho khách chưa đăng nhập xem trang Ưu đãi', () => {
+  it.each(['today-deals', 'discounts/today-deals', 'flash-sales', 'combos'])('GET %s không cần đăng nhập', (path) =>
+    expect(isPublicEndpoint('GET', path)).toBe(true),
+  );
+
+  it('chỉ mở phương thức GET', () => expect(isPublicEndpoint('POST', 'discounts/today-deals')).toBe(false));
 });

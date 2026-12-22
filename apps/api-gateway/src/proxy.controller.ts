@@ -31,7 +31,7 @@ const SERVICE_MAP: Record<string, string> = {
 /** Chờ service con tối đa 60 giây (dài hơn Saga đặt hàng) rồi trả lỗi thay vì treo kết nối */
 const PROXY_TIMEOUT_MS = 60_000;
 
-function isPublicEndpoint(method: string, pathUrl: string): boolean {
+export function isPublicEndpoint(method: string, pathUrl: string): boolean {
   const normPath = '/' + pathUrl.replace(/^\/?(api\/v1\/)?/, '');
   const m = method.toUpperCase();
 
@@ -60,6 +60,7 @@ function isPublicEndpoint(method: string, pathUrl: string): boolean {
       normPath === '/discounts/vouchers' ||
       normPath.startsWith('/flash-sales') ||
       normPath.startsWith('/today-deals') ||
+      normPath === '/discounts/today-deals' ||
       normPath.startsWith('/combos') ||
       normPath.startsWith('/spin-wheel')
     ) {
