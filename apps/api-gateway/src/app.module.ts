@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { createEnvValidator } from '@csm/config';
+import { LockedUsersService } from './locked-users.service';
 import { ProxyController } from './proxy.controller';
 
 @Module({
@@ -23,6 +24,6 @@ import { ProxyController } from './proxy.controller';
     }),
   ],
   controllers: [ProxyController],
-  providers: [],
+  providers: [LockedUsersService],
 })
 export class AppModule {}

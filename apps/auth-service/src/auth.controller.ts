@@ -15,8 +15,11 @@ import {
   UploadedFile,
   NotFoundException,
   HttpCode,
+  Headers,
+  ForbiddenException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { requireEnv } from '@csm/config';
 import type { Response } from 'express';
 import * as fs from 'fs';
 import { MAX_AVATAR_SIZE, resolveAvatarPath } from './utils/avatar-storage';
@@ -47,6 +50,15 @@ export class AuthController {
   @Get('health')
   getHealth() {
     return { status: 'ok', service: 'auth-service' };
+  }
+
+  /** Nội bộ: API Gateway lấy danh sách tài khoản bị khoá để chặn access token còn hạn */
+  @Get('locked-user-ids')
+  getLockedUserIds(@Headers('x-internal-secret') secret?: string) {
+    if (!secret || secret !== requireEnv('INTERNAL_SECRET')) {
+      throw new ForbiddenException('Endpoint chỉ cho phép gọi nội bộ');
+    }
+    return this.authService.getLockedUserIds();
   }
 
   /** Bước 1 đăng ký: gửi mã OTP xác thực email */

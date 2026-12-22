@@ -1,5 +1,6 @@
 import { Controller, All, Get, Param, Req, Res, Next, HttpStatus } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { LockedUsersService } from './locked-users.service';
 import { JwtService } from '@nestjs/jwt';
 import axios from 'axios';
 import * as fs from 'fs';
@@ -130,6 +131,7 @@ const INTERNAL_ONLY_PATHS = [
   'inventory/return-stock',
   'inventory/open-reservations',
   'payments/refund-required',
+  'auth/locked-user-ids',
 ];
 
 /** So khớp không phân biệt hoa thường, bỏ gạch chéo thừa và ký tự mã hoá (Express cũng định tuyến như vậy) */
@@ -146,7 +148,10 @@ export function isInternalOnlyPath(path: string): boolean {
 
 @Controller()
 export class ProxyController {
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly lockedUsers: LockedUsersService,
+  ) {}
 
   @All('health')
   getHealth() {
@@ -320,6 +325,10 @@ export class ProxyController {
         // Chỉ chấp nhận token loại access, từ chối refresh token dùng làm bearer auth
         if (payload.type && payload.type !== 'access') {
           throw new Error('Loại token không hợp lệ (không phải access token)');
+        }
+
+        if (this.lockedUsers.isLocked(payload.sub || payload.id)) {
+          throw new Error('Tài khoản đã bị khoá');
         }
 
         // Chuyển tiếp định danh an toàn xuống các downstream microservices

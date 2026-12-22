@@ -10,7 +10,7 @@
     "seed": "ts-node src/seed.ts"
   },
   "dependencies": {
-    "nodemailer": "^6.10.1"
+    "nodemailer": "^11.0.0"
   },
   "devDependencies": {
     "@types/nodemailer": "^6.4.24"

@@ -349,6 +349,10 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_GLOBAL: ${RATE_LIMIT_GLOBAL:-1000}
+      RATE_LIMIT_AUTH: ${RATE_LIMIT_AUTH:-30}
+      RATE_LIMIT_OTP: ${RATE_LIMIT_OTP:-20}
       JWT_SECRET: ${JWT_SECRET:?Vui lòng cấu hình JWT_SECRET trong .env}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
       AUTH_SERVICE_URL: http://auth-service:${AUTH_PORT:-3001}

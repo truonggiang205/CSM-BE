@@ -631,6 +631,11 @@ export class AuthService {
     return users.map((u) => this.toPublicUser(u));
   }
 
+  async getLockedUserIds(): Promise<string[]> {
+    const users = await this.userRepository.find({ where: { is_locked: true }, select: ['id'] });
+    return users.map((u) => u.id);
+  }
+
   /** Khoá hoặc mở khoá tài khoản người dùng — chỉ dành cho ADMIN */
   async setUserLockStatus(
     requesterId: string,
