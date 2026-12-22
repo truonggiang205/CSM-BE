@@ -6,6 +6,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+# CD của CSM-BE và CSM-FE có thể SSH vào cùng lúc: khoá để hai lần deploy chạy lần lượt,
+# tránh lỗi "removal of container ... is already in progress".
+exec 9>/tmp/csm-deploy.lock
+if ! flock -n 9; then
+  echo "==> Đang có lần deploy khác chạy, chờ nó xong..."
+  flock 9
+fi
+
 BRANCH="${DEPLOY_BRANCH:-main}"
 COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
 
@@ -22,7 +30,12 @@ echo "==> Kéo image mới từ GitHub Container Registry"
 "${COMPOSE[@]}" pull --quiet "$@"
 
 echo "==> Khởi động lại container"
-"${COMPOSE[@]}" up -d --remove-orphans "$@"
+if [ "$#" -gt 0 ]; then
+  # Chỉ cập nhật service được chỉ định (vd frontend), không tạo lại các service nó phụ thuộc
+  "${COMPOSE[@]}" up -d --no-deps "$@"
+else
+  "${COMPOSE[@]}" up -d --remove-orphans
+fi
 
 echo "==> Dọn image cũ"
 docker image prune -f >/dev/null
