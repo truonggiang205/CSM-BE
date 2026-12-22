@@ -14,6 +14,16 @@ import { DataSource } from 'typeorm';
 import { BadRequestException, NotFoundException, ConflictException, ForbiddenException } from '@nestjs/common';
 
 describe('DiscountService & DiscountController Unit Tests', () => {
+  // Unit test không được gọi sang inventory-service thật đang chạy trên máy: trỏ tới cổng không có ai nghe
+  const oldInventoryUrl = process.env.INVENTORY_SERVICE_URL;
+  beforeAll(() => {
+    process.env.INVENTORY_SERVICE_URL = 'http://127.0.0.1:1';
+  });
+  afterAll(() => {
+    if (oldInventoryUrl === undefined) delete process.env.INVENTORY_SERVICE_URL;
+    else process.env.INVENTORY_SERVICE_URL = oldInventoryUrl;
+  });
+
   let controller: DiscountController;
   let service: DiscountService;
 
