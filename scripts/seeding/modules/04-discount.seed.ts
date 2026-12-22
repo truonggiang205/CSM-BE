@@ -1,0 +1,465 @@
+import { Voucher, DiscountType } from '../../../apps/discount-service/src/entities/voucher.entity';
+import { Combo } from '../../../apps/discount-service/src/entities/combo.entity';
+import { ComboItem } from '../../../apps/discount-service/src/entities/combo-item.entity';
+import { FlashSaleCampaign } from '../../../apps/discount-service/src/entities/flash-sale-campaign.entity';
+import { FlashSaleItem, FlashSaleDiscountType } from '../../../apps/discount-service/src/entities/flash-sale-item.entity';
+import { SpinHistory } from '../../../apps/discount-service/src/entities/spin-history.entity';
+import { daysFromNow, formatDateYmd, MEDIA, seedUuid } from '../config';
+import { chunkArray, createRng, pickOne, randInt } from '../generators';
+import { SeedContext } from '../types';
+
+export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
+  const { profile, rng } = ctx;
+  const todayStr = formatDateYmd(new Date());
+  const nextWeekStr = formatDateYmd(daysFromNow(7));
+
+  await ctx.ds.discount.transaction(async (em) => {
+    const voucherRepo = em.getRepository(Voucher);
+    const comboRepo = em.getRepository(Combo);
+    const comboItemRepo = em.getRepository(ComboItem);
+    const campaignRepo = em.getRepository(FlashSaleCampaign);
+    const fsItemRepo = em.getRepository(FlashSaleItem);
+    const spinRepo = em.getRepository(SpinHistory);
+
+    // 1. Vouchers (tối đa theo profile.voucherCount, bao gồm các mã chuẩn + mã hết hạn + hết lượt + sắp mở + tạm tắt)
+    const coreVouchers: Array<Partial<Voucher> & { code: string }> = [
+      {
+        code: 'WELCOME20K',
+        description: 'Giảm ngay 20.000đ cho đơn hàng đầu tiên từ 80.000đ tại CSM',
+        discount_type: DiscountType.FIXED_AMOUNT,
+        discount_value: 20000,
+        min_order_value: 80000,
+        max_discount_amount: null as any,
+        usage_limit: 500,
+        max_usage_per_user: 1,
+        used_count: 42,
+        start_date: daysFromNow(-30),
+        end_date: daysFromNow(45),
+        is_freeship: false,
+        is_active: true,
+      },
+      {
+        code: 'CSM10PCT',
+        description: 'Giảm 10% tối đa 30.000đ cho đơn hàng từ 100.000đ',
+        discount_type: DiscountType.PERCENTAGE,
+        discount_value: 10,
+        min_order_value: 100000,
+        max_discount_amount: 30000,
+        usage_limit: 400,
+        max_usage_per_user: 3,
+        used_count: 68,
+        start_date: daysFromNow(-20),
+        end_date: daysFromNow(30),
+        is_freeship: false,
+        is_active: true,
+      },
+      {
+        code: 'FREESHIP100',
+        description: 'Miễn phí vận chuyển lên đến 15.000đ cho đơn từ 100.000đ',
+        discount_type: DiscountType.FIXED_AMOUNT,
+        discount_value: 15000,
+        min_order_value: 100000,
+        max_discount_amount: 15000,
+        usage_limit: 1000,
+        max_usage_per_user: 5,
+        used_count: 112,
+        start_date: daysFromNow(-60),
+        end_date: daysFromNow(60),
+        is_freeship: true,
+        is_active: true,
+      },
+      {
+        code: 'SPIN15K',
+        description: 'Mã quà tặng từ Vòng Quay May Mắn CSM — Giảm 15.000đ cho đơn từ 50.000đ',
+        discount_type: DiscountType.FIXED_AMOUNT,
+        discount_value: 15000,
+        min_order_value: 50000,
+        max_discount_amount: null as any,
+        usage_limit: 300,
+        max_usage_per_user: 2,
+        used_count: 25,
+        start_date: daysFromNow(-14),
+        end_date: daysFromNow(30),
+        is_freeship: false,
+        is_active: true,
+      },
+      {
+        code: 'EXPIRED50K',
+        description: 'Chương trình khuyến mãi tháng trước (đã hết hạn)',
+        discount_type: DiscountType.FIXED_AMOUNT,
+        discount_value: 50000,
+        min_order_value: 200000,
+        max_discount_amount: null as any,
+        usage_limit: 100,
+        max_usage_per_user: 1,
+        used_count: 78,
+        start_date: daysFromNow(-60),
+        end_date: daysFromNow(-5),
+        is_freeship: false,
+        is_active: true,
+      },
+      {
+        code: 'SOLDOUT25PCT',
+        description: null as any,
+        discount_type: DiscountType.PERCENTAGE,
+        discount_value: 25,
+        min_order_value: 150000,
+        max_discount_amount: 50000,
+        usage_limit: 30,
+        max_usage_per_user: 1,
+        used_count: 30,
+        start_date: daysFromNow(-10),
+        end_date: daysFromNow(10),
+        is_freeship: false,
+        is_active: true,
+      },
+      {
+        code: 'UPCOMING15PCT',
+        description: 'Mã giảm 15% cho sự kiện cuối tuần sắp tới',
+        discount_type: DiscountType.PERCENTAGE,
+        discount_value: 15,
+        min_order_value: 120000,
+        max_discount_amount: 40000,
+        usage_limit: 200,
+        max_usage_per_user: 1,
+        used_count: 0,
+        start_date: daysFromNow(3),
+        end_date: daysFromNow(20),
+        is_freeship: false,
+        is_active: false,
+      },
+    ];
+
+    for (let i = coreVouchers.length; i < profile.voucherCount; i++) {
+      const isPct = i % 2 === 0;
+      const isFreeship = i % 5 === 0;
+      const isExpired = i % 7 === 0;
+      const isUpcoming = !isExpired && i % 8 === 0;
+      const isInactive = i % 6 === 0;
+      const discountValue = isPct ? pickOne(rng, [5, 10, 12, 15, 20]) : pickOne(rng, [10000, 15000, 20000, 25000, 30000]);
+      const usageLimit = randInt(rng, 50, 500);
+      coreVouchers.push({
+        code: `CSM${isFreeship ? 'FS' : isPct ? 'P' : 'V'}${String(i + 1).padStart(2, '0')}`,
+        description:
+          i % 9 === 0
+            ? null as any
+            : isFreeship
+              ? `Hỗ trợ phí vận chuyển ${discountValue.toLocaleString('vi-VN')}đ đợt ${i + 1}`
+              : isPct
+                ? `Giảm ${discountValue}% cho đơn hàng từ ${((i % 3) + 1) * 50000}đ`
+                : `Giảm trực tiếp ${discountValue.toLocaleString('vi-VN')}đ cho hóa đơn tiện lợi CSM`,
+        discount_type: isPct ? DiscountType.PERCENTAGE : DiscountType.FIXED_AMOUNT,
+        discount_value: discountValue,
+        min_order_value: ((i % 4) + 1) * 40000,
+        max_discount_amount: isPct ? discountValue * 2000 : (null as any),
+        usage_limit: usageLimit,
+        max_usage_per_user: randInt(rng, 1, 3),
+        used_count: isUpcoming ? 0 : randInt(rng, 0, Math.floor(usageLimit * 0.6)),
+        start_date: isExpired ? daysFromNow(-60) : isUpcoming ? daysFromNow(randInt(rng, 2, 10)) : daysFromNow(-randInt(rng, 5, 30)),
+        end_date: isExpired ? daysFromNow(-randInt(rng, 1, 15)) : daysFromNow(randInt(rng, 15, 60)),
+        is_freeship: isFreeship,
+        is_active: !isInactive,
+      });
+    }
+
+    const existingVouchers = await voucherRepo.find();
+    const existingCodes = new Set(existingVouchers.map((v) => v.code));
+    const vToInsert = coreVouchers
+      .filter((v) => !existingCodes.has(v.code))
+      .map((v) => ({ id: seedUuid(`voucher:${v.code}`), ...v }));
+
+    for (const chunk of chunkArray(vToInsert, 50)) {
+      await voucherRepo.createQueryBuilder().insert().into(Voucher).values(chunk).orIgnore().execute();
+    }
+    const allVouchers = await voucherRepo.find();
+    for (const v of allVouchers) ctx.vouchersByCode.set(v.code, v);
+
+    ctx.reports.push({
+      database: 'csm_discount',
+      table: 'vouchers',
+      created: vToInsert.length,
+      skipped: coreVouchers.length - vToInsert.length,
+      total: allVouchers.length,
+      notes: 'Đủ FIXED_AMOUNT, PERCENTAGE, freeship, active/inactive, hết hạn, hết lượt, sắp mở',
+    });
+
+    // 2. Combos & ComboItems
+    const comboImages = Object.values(MEDIA.combos);
+    const comboThemes = [
+      'Combo Sáng Năng Động',
+      'Combo Trưa Nhanh Gọn',
+      'Combo Ăn Vặt Cày Phim',
+      'Combo Tiệc Nhẹ Văn Phòng',
+      'Combo Học Bài Đêm Khuya',
+      'Combo Giải Nhiệt Mùa Hè',
+      'Combo Dinh Dưỡng Healthy',
+      'Combo Gia Đình Tiết Kiệm',
+      'Combo Cà Phê & Bánh Ngọt',
+      'Combo Picnic Cuối Tuần',
+      'Combo Mì Cay & Nước Ngọt',
+      'Combo Sữa & Snack Bé Yêu',
+      'Combo Tiện Ích Công Tác',
+      'Combo Thức Khuya Chạy Deadline',
+      'Combo Trà Chiều Thư Giãn',
+      'Combo Bữa Xế Nạp Năng Lượng',
+      'Combo Chăm Sóc Cá Nhân Nhanh',
+      'Combo Khuya Sinh Viên (Tạm ngưng)',
+    ];
+
+    let comboCreated = 0;
+    let comboSkipped = 0;
+    let ciCreated = 0;
+    let ciSkipped = 0;
+
+    for (let i = 0; i < profile.comboCount; i++) {
+      const name = i < comboThemes.length ? comboThemes[i] : `Combo Tiện Lợi CSM #${i + 1}`;
+      const isInactive = i === profile.comboCount - 1 || i % 9 === 8;
+      let combo = await comboRepo.findOne({ where: { name }, relations: ['items'] });
+
+      if (!combo) {
+        const itemCount = randInt(rng, 2, 4);
+        const picked: typeof ctx.activeProducts = [];
+        for (let k = 0; k < itemCount; k++) {
+          const p = ctx.activeProducts[(i * 5 + k * 7) % ctx.activeProducts.length];
+          if (!picked.some((x) => x.id === p.id)) picked.push(p);
+        }
+
+        let originalPrice = 0;
+        const itemDrafts = picked.map((p) => {
+          const qty = randInt(rng, 1, 2);
+          originalPrice += Number(p.base_price) * qty;
+          return { prod: p, quantity: qty };
+        });
+        const comboPrice = Math.max(15000, Math.round((originalPrice * (0.78 + (i % 4) * 0.03)) / 1000) * 1000);
+
+        combo = await comboRepo.save(
+          comboRepo.create({
+            id: seedUuid(`combo:${name}`),
+            name,
+            description: isInactive
+              ? null
+              : `Gồm ${itemDrafts.map((d) => `${d.quantity}x ${d.prod.name}`).join(' + ')}. Tiết kiệm hơn so với mua lẻ.`,
+            combo_price: comboPrice,
+            original_price: originalPrice,
+            image_url: isInactive ? null : comboImages[i % comboImages.length],
+            start_date: i % 3 === 0 ? null : daysFromNow(-randInt(rng, 5, 25)),
+            end_date: i % 3 === 0 ? null : daysFromNow(randInt(rng, 10, 45)),
+            max_quantity: i % 4 === 0 ? null : randInt(rng, 50, 200),
+            sold_count: isInactive ? 0 : randInt(rng, 5, 45),
+            is_active: !isInactive,
+          }),
+        );
+        comboCreated++;
+
+        const savedItems: ComboItem[] = [];
+        for (const d of itemDrafts) {
+          const ci = await comboItemRepo.save(
+            comboItemRepo.create({
+              id: seedUuid(`combo-item:${combo.id}:${d.prod.id}`),
+              combo_id: combo.id,
+              product_id: d.prod.id,
+              product_name: d.prod.name,
+              product_image: d.prod.image_url || null,
+              original_price: Number(d.prod.base_price),
+              quantity: d.quantity,
+            }),
+          );
+          savedItems.push(ci);
+          ciCreated++;
+        }
+        combo.items = savedItems;
+      } else {
+        comboSkipped++;
+        ciSkipped += combo.items?.length || 0;
+      }
+
+      ctx.combosByName.set(combo.name, combo);
+      if (combo.is_active) ctx.activeCombos.push(combo);
+    }
+
+    ctx.reports.push({
+      database: 'csm_discount',
+      table: 'combos',
+      created: comboCreated,
+      skipped: comboSkipped,
+      total: await comboRepo.count(),
+      notes: `${ctx.activeCombos.length} combo đang bán + combo tạm ngưng, đủ trường nullable`,
+    });
+    ctx.reports.push({
+      database: 'csm_discount',
+      table: 'combo_items',
+      created: ciCreated,
+      skipped: ciSkipped,
+      total: await comboItemRepo.count(),
+      notes: '2–4 sản phẩm/combo kèm snapshot giá gốc, tên, ảnh',
+    });
+
+    // 3. FlashSaleCampaigns & FlashSaleItems (đang chạy hôm nay, sắp diễn ra, đã kết thúc, tạm tắt)
+    let campCreated = 0;
+    let campSkipped = 0;
+    let fsiCreated = 0;
+    let fsiSkipped = 0;
+
+    for (let i = 0; i < profile.flashSaleCampaignCount; i++) {
+      const isTodayActive = i === 0;
+      const isUpcoming = i % 3 === 1;
+      const isPast = i % 3 === 2;
+      const name = isTodayActive
+        ? 'Giờ Vàng Siêu Hời Hôm Nay'
+        : isUpcoming
+          ? `Giờ Vàng Sắp Diễn Ra #${i + 1}`
+          : `Giờ Vàng Đã Kết Thúc #${i + 1}`;
+
+      let campaign = await campaignRepo.findOne({ where: { name }, relations: ['items'] });
+      const needsCreate = !campaign;
+      if (!campaign) {
+        campaign = await campaignRepo.save(
+          campaignRepo.create({
+            id: seedUuid(`fs-camp:${name}`),
+            name,
+            apply_date: isTodayActive ? todayStr : isPast ? null : formatDateYmd(daysFromNow(i + 1)),
+            start_date: isTodayActive ? todayStr : isPast ? formatDateYmd(daysFromNow(-10 - i)) : formatDateYmd(daysFromNow(i + 1)),
+            end_date: isTodayActive ? nextWeekStr : isPast ? formatDateYmd(daysFromNow(-i - 1)) : formatDateYmd(daysFromNow(i + 5)),
+            start_time: isTodayActive ? '00:00:00' : i % 2 === 0 ? '11:00:00' : '18:00:00',
+            end_time: isTodayActive ? '23:59:59' : i % 2 === 0 ? '14:00:00' : '22:00:00',
+            is_active: !isPast,
+            banner_url: isPast ? (null as any) : MEDIA.banners.flashSale,
+          }),
+        );
+        campCreated++;
+      } else {
+        campSkipped++;
+        // Đảm bảo chiến dịch hôm nay luôn phủ đúng ngày hiện tại
+        if (isTodayActive) {
+          campaign.apply_date = todayStr;
+          campaign.start_date = todayStr;
+          campaign.end_date = nextWeekStr;
+          campaign.start_time = '00:00:00';
+          campaign.end_time = '23:59:59';
+          campaign.is_active = true;
+          await campaignRepo.save(campaign);
+        }
+      }
+
+      const existingItems = campaign.items || [];
+      const existingProductIds = new Set(existingItems.map((it) => it.product_id));
+      const targetItemCount = isTodayActive ? 16 : 4;
+
+      if (needsCreate || existingItems.length < targetItemCount) {
+        // Ưu tiên chọn các sản phẩm có ảnh thật để hiển thị đẹp trên khu vực Giờ Vàng
+        const pool = ctx.activeProducts.filter((p) => Boolean(p.image_url));
+        const candidates = pool.length >= targetItemCount ? pool : ctx.activeProducts;
+
+        let added = existingItems.length;
+        for (let k = 0; k < candidates.length && added < targetItemCount; k++) {
+          const prod = candidates[(i * 6 + k * 3) % candidates.length];
+          if (existingProductIds.has(prod.id)) continue;
+          existingProductIds.add(prod.id);
+
+          const isPercent = added % 2 === 0;
+          const orig = Number(prod.base_price);
+          const pct = pickOne(rng, [15, 20, 25, 30]);
+          const fixedDiff = Math.min(Math.floor((orig * 0.35) / 500) * 500, pickOne(rng, [3000, 5000, 8000, 10000]));
+          const rawSale = isPercent ? (orig * (100 - pct)) / 100 : orig - Math.max(1000, fixedDiff);
+          // Làm tròn giá sale đẹp về bội số 500đ và đảm bảo < orig
+          const salePrice = Math.min(orig - 500, Math.max(5000, Math.round(rawSale / 500) * 500));
+          const qtyLimit = randInt(rng, 25, 80);
+
+          const savedItem = await fsItemRepo.save(
+            fsItemRepo.create({
+              id: seedUuid(`fs-item:${campaign.id}:${prod.id}`),
+              campaign_id: campaign.id,
+              product_id: prod.id,
+              product_name: prod.name,
+              product_image: prod.image_url || (null as any),
+              original_price: orig,
+              sale_price: salePrice,
+              discount_percentage: Math.max(5, Math.round(((orig - salePrice) / orig) * 100)),
+              discount_type: isPercent ? FlashSaleDiscountType.PERCENT : FlashSaleDiscountType.FIXED_AMOUNT,
+              discount_value: isPercent ? pct : orig - salePrice,
+              quantity_limit: qtyLimit,
+              sold_count: isUpcoming ? 0 : isPast ? qtyLimit : randInt(rng, 3, Math.floor(qtyLimit * 0.6)),
+              max_per_user: randInt(rng, 1, 3),
+            }),
+          );
+          ctx.flashSaleItemsByKey.set(`${campaign.name}::${prod.sku}`, savedItem);
+          fsiCreated++;
+          added++;
+        }
+      }
+
+      for (const it of existingItems) {
+        const mp = ctx.activeProducts.find((p) => p.id === it.product_id);
+        if (mp) ctx.flashSaleItemsByKey.set(`${campaign.name}::${mp.sku}`, it);
+      }
+      fsiSkipped += existingItems.length;
+      ctx.campaignsByName.set(campaign.name, campaign);
+    }
+
+    ctx.reports.push({
+      database: 'csm_discount',
+      table: 'flash_sale_campaigns',
+      created: campCreated,
+      skipped: campSkipped,
+      total: await campaignRepo.count(),
+      notes: 'Đủ chiến dịch đang mở hôm nay, sắp diễn ra và đã kết thúc',
+    });
+    ctx.reports.push({
+      database: 'csm_discount',
+      table: 'flash_sale_items',
+      created: fsiCreated,
+      skipped: fsiSkipped,
+      total: await fsItemRepo.count(),
+      notes: 'Đủ cả PERCENT và FIXED_AMOUNT, sold_count = 0 / đang bán / bán hết',
+    });
+
+    // 4. SpinHistory (cố định danh sách cặp theo RNG riêng để chạy lại 100% idempotent)
+    const spinRng = createRng(20260404 + 404);
+    const existingSpins = new Set(
+      (await spinRepo.find({ select: ['user_id', 'spin_date'] })).map((s) => `${s.user_id}::${s.spin_date}`),
+    );
+    const prizes = [
+      { id: 'voucher_15k', label: 'Voucher giảm 15.000đ', code: 'SPIN15K' },
+      { id: 'freeship', label: 'Mã Freeship 15.000đ', code: 'FREESHIP100' },
+      { id: 'voucher_10pct', label: 'Voucher giảm 10%', code: 'CSM10PCT' },
+      { id: 'lucky_next_time', label: 'Chúc bạn may mắn lần sau', code: null },
+    ];
+    const plannedSpinKeys = new Set<string>();
+    const spinsToInsert: Array<Partial<SpinHistory>> = [];
+    let spinSkipped = 0;
+    let attempts = 0;
+    while (plannedSpinKeys.size < profile.spinHistoryCount && attempts < profile.spinHistoryCount * 6) {
+      attempts++;
+      const cust = pickOne(spinRng, ctx.customers);
+      const daysBack = randInt(spinRng, 1, 45);
+      const prize = pickOne(spinRng, prizes);
+      const spinDate = formatDateYmd(daysFromNow(-daysBack));
+      const key = `${cust.id}::${spinDate}`;
+      if (plannedSpinKeys.has(key)) continue;
+      plannedSpinKeys.add(key);
+      if (existingSpins.has(key)) {
+        spinSkipped++;
+        continue;
+      }
+      spinsToInsert.push({
+        id: seedUuid(`spin:${key}`),
+        user_id: cust.id,
+        spin_date: spinDate,
+        prize_id: prize.id,
+        prize_label: prize.label,
+        voucher_code: prize.code,
+      });
+    }
+    for (const chunk of chunkArray(spinsToInsert, 50)) {
+      await spinRepo.createQueryBuilder().insert().into(SpinHistory).values(chunk).orIgnore().execute();
+    }
+    ctx.reports.push({
+      database: 'csm_discount',
+      table: 'spin_history',
+      created: spinsToInsert.length,
+      skipped: spinSkipped,
+      total: await spinRepo.count(),
+      notes: 'Phân bố nhiều ngày, có cả lượt trúng voucher và lượt voucher_code=NULL',
+    });
+  });
+}
