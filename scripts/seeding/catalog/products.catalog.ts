@@ -1299,3 +1299,15 @@ export const REALISTIC_PRODUCT_CATALOG: CuratedProduct[] = [
   }),
   ...MM_VERIFIED_PRODUCTS,
 ];
+
+/** Lấy tối đa `count` sản phẩm, xoay vòng qua từng danh mục để profile nhỏ vẫn đủ mọi danh mục */
+export function selectCatalog(count: number): CuratedProduct[] {
+  const queues = REALISTIC_CATEGORIES.map((c) => REALISTIC_PRODUCT_CATALOG.filter((p) => p.categoryName === c.name));
+  const picked: CuratedProduct[] = [];
+  for (let round = 0; picked.length < count && queues.some((q) => q.length > round); round++) {
+    for (const queue of queues) {
+      if (queue[round] && picked.length < count) picked.push(queue[round]);
+    }
+  }
+  return picked;
+}

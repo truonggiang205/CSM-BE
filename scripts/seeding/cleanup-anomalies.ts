@@ -1,17 +1,26 @@
 import 'reflect-metadata';
-import { createAllDataSources } from './config';
+import { assertSafeTarget, createAllDataSources } from './config';
 
 /**
  * Dọn dẹp an toàn các bản ghi test rác (giá < 3.000đ, > 2.000.000đ hoặc số lặp bất thường như 11111)
  * và các bản ghi tồn kho mồ côi (stocks.product_id không còn tồn tại trong csm_product.products).
+ *
+ * Mặc định CHỈ LIỆT KÊ, không xoá gì. Xem kỹ danh sách rồi chạy lại với --yes để xoá:
+ *   npm run seed:clean-anomalies            # xem trước
+ *   npm run seed:clean-anomalies -- --yes   # xoá thật
  */
+const APPLY = process.argv.includes('--yes');
+
 async function cleanupAnomalies() {
+  if (APPLY) assertSafeTarget('dọn dữ liệu');
+  else console.log('👀 Chế độ xem trước: không xoá gì. Thêm "-- --yes" để xoá thật.\n');
   const ds = createAllDataSources();
   await ds.product.initialize();
   await ds.inventory.initialize();
   await ds.order.initialize();
   await ds.discount.initialize();
   await ds.notification.initialize();
+  await ds.payment.initialize();
 
   try {
     // 1. Tìm sản phẩm test rác giá bất thường HOẶC sản phẩm ghép chuỗi cũ (SKU-XXX-0100..0499)
@@ -27,6 +36,11 @@ async function cleanupAnomalies() {
     );
 
     if (badProds.length > 0) {
+      console.table(badProds.map((p) => ({ SKU: p.sku, 'Tên': p.name, 'Giá': Number(p.base_price) })));
+    }
+    if (badProds.length > 0 && !APPLY) {
+      console.log(`   Sẽ xoá ${badProds.length} sản phẩm trên cùng tồn kho, yêu thích, dòng combo và Giờ Vàng liên quan.`);
+    } else if (badProds.length > 0) {
       const badIds = badProds.map((p) => p.id);
       console.log(`🧹 Tìm thấy ${badProds.length} sản phẩm rác/giả lập cũ cần dọn...`);
 
@@ -47,11 +61,18 @@ async function cleanupAnomalies() {
         await ds.inventory.query(`DELETE FROM stocks WHERE id IN (${sPh})`, sIds);
       }
 
-      await ds.product.query(`DELETE FROM products WHERE id IN (${placeholders})`, badIds);
-      // Xóa luôn danh mục cũ không còn sản phẩm nào
-      await ds.product.query(
-        'DELETE FROM categories WHERE id NOT IN (SELECT DISTINCT category_id FROM products WHERE category_id IS NOT NULL)',
+      const touchedCategories: Array<{ id: string }> = await ds.product.query(
+        `SELECT DISTINCT category_id AS id FROM products WHERE category_id IS NOT NULL AND id IN (${placeholders})`,
+        badIds,
       );
+      await ds.product.query(`DELETE FROM products WHERE id IN (${placeholders})`, badIds);
+      // Chỉ xoá danh mục vừa trống vì lần dọn này, không đụng danh mục trống mà cửa hàng tạo sẵn
+      for (const { id } of touchedCategories) {
+        await ds.product.query(
+          'DELETE FROM categories WHERE id = ? AND NOT EXISTS (SELECT 1 FROM products WHERE category_id = ?)',
+          [id, id],
+        );
+      }
       console.log(`✅ Đã xóa ${badProds.length} sản phẩm rác/giả lập cũ và ${relatedStocks.length} dòng tồn kho liên quan.`);
     } else {
       console.log('✅ Không có sản phẩm rác/giả lập cũ nào cần dọn.');
@@ -65,7 +86,9 @@ async function cleanupAnomalies() {
       await ds.inventory.query('SELECT id, product_id FROM stocks');
     const orphanStocks = allStocks.filter((s) => !validProductIds.has(s.product_id));
 
-    if (orphanStocks.length > 0) {
+    if (orphanStocks.length > 0 && !APPLY) {
+      console.log(`   Sẽ xoá ${orphanStocks.length} dòng tồn kho không còn sản phẩm.`);
+    } else if (orphanStocks.length > 0) {
       const oIds = orphanStocks.map((s) => s.id);
       const oPh = oIds.map(() => '?').join(',');
       await ds.inventory.query(`DELETE FROM stock_transactions WHERE stock_id IN (${oPh})`, oIds);
@@ -85,12 +108,15 @@ async function cleanupAnomalies() {
       }
     }
     const badOrderIds = Array.from(badOrderIdSet);
-    if (badOrderIds.length > 0) {
+    if (badOrderIds.length > 0 && !APPLY) {
+      console.log(`   Sẽ xoá ${badOrderIds.length} đơn hàng: ${badOrderIds.map((id) => id.slice(0, 8)).join(', ')}`);
+    } else if (badOrderIds.length > 0) {
       const oPh = badOrderIds.map(() => '?').join(',');
       await ds.notification.query(`DELETE FROM notifications WHERE order_id IN (${oPh})`, badOrderIds);
       await ds.discount.query(`DELETE FROM voucher_usages WHERE order_id IN (${oPh})`, badOrderIds);
       await ds.discount.query(`DELETE FROM flash_sale_purchases WHERE order_id IN (${oPh})`, badOrderIds);
       await ds.inventory.query(`DELETE FROM stock_transactions WHERE reference_id IN (${oPh})`, badOrderIds);
+      await ds.payment.query(`DELETE FROM payments WHERE order_id IN (${oPh})`, badOrderIds);
       await ds.order.query(`DELETE FROM order_reviews WHERE order_id IN (${oPh})`, badOrderIds);
       await ds.order.query(`DELETE FROM outbox_events WHERE aggregate_id IN (${oPh})`, badOrderIds);
       await ds.order.query(`DELETE FROM order_items WHERE order_id IN (${oPh})`, badOrderIds);
@@ -105,10 +131,11 @@ async function cleanupAnomalies() {
     if (ds.order.isInitialized) await ds.order.destroy();
     if (ds.discount.isInitialized) await ds.discount.destroy();
     if (ds.notification.isInitialized) await ds.notification.destroy();
+    if (ds.payment.isInitialized) await ds.payment.destroy();
   }
 }
 
 cleanupAnomalies().catch((err) => {
-  console.error('❌ Lỗi khi dọn dữ liệu bất thường:', err);
+  console.error('❌ Lỗi khi dọn dữ liệu bất thường:', err.message);
   process.exit(1);
 });

@@ -44,6 +44,9 @@ import { SpinHistory } from '../../apps/discount-service/src/entities/spin-histo
 import { Notification } from '../../apps/notification-service/src/entities/notification.entity';
 import { NewsletterSubscriber } from '../../apps/notification-service/src/entities/newsletter-subscriber.entity';
 
+// Payment entities
+import { Payment } from '../../apps/payment-service/src/entities/payment.entity';
+
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 /**
@@ -83,6 +86,22 @@ export function requireEnv(name: string): string {
   return val;
 }
 
+/**
+ * Chặn chạy nhầm trên máy chủ thật: NODE_ENV=production hoặc database ở máy khác
+ * thì phải thêm cờ --allow-production.
+ */
+export function assertSafeTarget(action: string): void {
+  if (process.argv.includes('--allow-production')) return;
+  const { hostname } = new URL(requireEnv('PRODUCT_DB_URL'));
+  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+  if (process.env.NODE_ENV === 'production' || !isLocal) {
+    throw new Error(
+      `Đã dừng ${action}: NODE_ENV=${process.env.NODE_ENV || '(trống)'}, database ở ${hostname}. ` +
+        'Hãy sao lưu trước, rồi thêm "-- --allow-production" nếu chắc chắn muốn chạy ở đây.',
+    );
+  }
+}
+
 function buildMySqlDataSource(urlEnv: string, entities: any[], migrationsGlob?: string): DataSource {
   const url = requireEnv(urlEnv);
   const hasSsl = url.includes('ssl-mode=REQUIRED');
@@ -104,6 +123,7 @@ export interface AllDataSources {
   order: DataSource;
   discount: DataSource;
   notification: DataSource;
+  payment: DataSource;
 }
 
 const migrationsPath = (serviceDir: string) =>
@@ -159,6 +179,7 @@ export function createAllDataSources(): AllDataSources {
       [Notification, NewsletterSubscriber],
       migrationsPath('notification-service'),
     ),
+    payment: buildMySqlDataSource('PAYMENT_DB_URL', [Payment], migrationsPath('payment-service')),
   };
 }
 

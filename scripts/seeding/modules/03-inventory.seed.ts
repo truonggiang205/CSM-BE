@@ -1,7 +1,7 @@
 import { Branch } from '../../../apps/inventory-service/src/entities/branch.entity';
 import { Stock } from '../../../apps/inventory-service/src/entities/stock.entity';
 import { StockTransaction, TransactionType } from '../../../apps/inventory-service/src/entities/stock-transaction.entity';
-import { seedUuid } from '../config';
+import { daysFromNow, seedUuid } from '../config';
 import { chunkArray, pickWeighted, randInt } from '../generators';
 import { SeedContext } from '../types';
 
@@ -63,6 +63,18 @@ const INACTIVE_BRANCH_DEF = {
   is_active: false,
 };
 
+/** Phiếu nhập kho ban đầu của một dòng tồn; đặt trước mọi đơn hàng demo (đơn cũ nhất cách đây 300 ngày) */
+export function initialStockTransaction(stockId: string, quantity: number): Partial<StockTransaction> {
+  return {
+    id: seedUuid(`tx:init:${stockId}`),
+    stock_id: stockId,
+    type: TransactionType.IN,
+    quantity,
+    reference_id: `SEED-INIT-${stockId.slice(0, 8)}`,
+    created_at: daysFromNow(-320),
+  };
+}
+
 export async function seedInventoryModule(ctx: SeedContext): Promise<void> {
   const { profile, rng } = ctx;
   const activeDefs = ALL_BRANCH_DEFS.slice(0, profile.branchesActive);
@@ -107,26 +119,21 @@ export async function seedInventoryModule(ctx: SeedContext): Promise<void> {
         const key = `${prod.id}::${branchId}`;
         if (existingKeySet.has(key)) continue;
 
-        // Phân bố thực tế: 74% dồi dào, 11% sắp hết (1-5), 7% hết hàng (0), 8% có hàng đang giữ chỗ
+        // 82% dồi dào, 11% sắp hết (1-5), 7% hết hàng (0). Hàng giữ chỗ do module Order ghi theo đơn PENDING thật.
         const isCoreBr01 = branchId === 'br-01' && prod.sku.endsWith('-001');
         const state = isCoreBr01
           ? 'abundant'
           : pickWeighted(rng, [
-              { value: 'abundant', weight: 74 },
+              { value: 'abundant', weight: 82 },
               { value: 'low', weight: 11 },
               { value: 'out', weight: 7 },
-              { value: 'reserved', weight: 8 },
             ]);
 
         let quantity = randInt(rng, 40, 260);
-        let reserved_quantity = 0;
         if (state === 'low') {
           quantity = randInt(rng, 1, 5);
         } else if (state === 'out') {
           quantity = 0;
-        } else if (state === 'reserved') {
-          quantity = randInt(rng, 20, 120);
-          reserved_quantity = randInt(rng, 1, 8);
         }
 
         stocksToInsert.push({
@@ -134,7 +141,7 @@ export async function seedInventoryModule(ctx: SeedContext): Promise<void> {
           product_id: prod.id,
           branch_id: branchId,
           quantity,
-          reserved_quantity,
+          reserved_quantity: 0,
         });
       }
     }
@@ -154,38 +161,26 @@ export async function seedInventoryModule(ctx: SeedContext): Promise<void> {
       created: stocksToInsert.length,
       skipped: allProducts.length * ctx.activeBranchIds.length - stocksToInsert.length,
       total: allStocks.length,
-      notes: 'Phân bố thực tế: ~74% dồi dào, ~11% sắp hết, ~7% hết hàng, ~8% có reserved_quantity',
+      notes: 'Phân bố thực tế: ~82% dồi dào, ~11% sắp hết, ~7% hết hàng',
     });
 
-    // 3. StockTransactions khởi tạo (IN) cho toàn bộ stock có quantity > 0 + xuất hủy thủ công reference_id = NULL
+    // 3. Giao dịch nhập kho ban đầu + vài lần xuất huỷ thủ công (reference_id = NULL).
+    //    Sổ kho phải khớp: tổng IN + RETURN - OUT = tồn hiện tại, nên lượng nhập gồm cả phần đã xuất huỷ.
     const txToInsert: Array<Partial<StockTransaction>> = [];
-    for (const s of stocksToInsert) {
-      if ((s.quantity ?? 0) > 0 && s.id) {
+    stocksToInsert.forEach((s, i) => {
+      const discarded = i < 5 ? randInt(rng, 1, 3) : 0;
+      const received = (s.quantity ?? 0) + discarded;
+      if (received > 0) txToInsert.push(initialStockTransaction(s.id!, received));
+      if (discarded > 0) {
         txToInsert.push({
-          id: seedUuid(`tx:init:${s.id}`),
-          stock_id: s.id,
-          type: TransactionType.IN,
-          quantity: s.quantity!,
-          reference_id: `SEED-INIT-${s.id.slice(0, 8)}`,
-        });
-      }
-    }
-
-    // Thêm 5 giao dịch xuất hủy thủ công với reference_id = NULL để phủ cột nullable
-    for (let i = 0; i < Math.min(5, allStocks.length); i++) {
-      const s = allStocks[i];
-      const nullRefId = seedUuid(`tx:manual-null:${s.id}`);
-      const exists = await txRepo.findOne({ where: { id: nullRefId } });
-      if (!exists) {
-        txToInsert.push({
-          id: nullRefId,
+          id: seedUuid(`tx:manual-null:${s.id}`),
           stock_id: s.id,
           type: TransactionType.OUT,
-          quantity: randInt(rng, 1, 3),
+          quantity: discarded,
           reference_id: null as any,
         });
       }
-    }
+    });
 
     for (const chunk of chunkArray(txToInsert, 100)) {
       await txRepo.createQueryBuilder().insert().into(StockTransaction).values(chunk).orIgnore().execute();

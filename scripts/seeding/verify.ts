@@ -1,14 +1,14 @@
 import 'reflect-metadata';
-import { createAllDataSources } from './config';
+import { AllDataSources, createAllDataSources } from './config';
 import { resolveSeedProfile } from './generators';
 
 interface TableSpec {
-  dsKey: 'auth' | 'product' | 'inventory' | 'order' | 'discount' | 'notification';
+  dsKey: keyof AllDataSources;
   dbName: string;
   table: string;
 }
 
-const ALL_29_TABLES: TableSpec[] = [
+const SEEDED_TABLES: TableSpec[] = [
   { dsKey: 'auth', dbName: 'csm_auth', table: 'users' },
   { dsKey: 'auth', dbName: 'csm_auth', table: 'refresh_tokens' },
   { dsKey: 'auth', dbName: 'csm_auth', table: 'email_verifications' },
@@ -38,6 +38,7 @@ const ALL_29_TABLES: TableSpec[] = [
   { dsKey: 'discount', dbName: 'csm_discount', table: 'spin_history' },
   { dsKey: 'notification', dbName: 'csm_notification', table: 'notifications' },
   { dsKey: 'notification', dbName: 'csm_notification', table: 'newsletter_subscribers' },
+  { dsKey: 'payment', dbName: 'csm_payment', table: 'payments' },
 ];
 
 const ENUM_CHECKS: Array<{
@@ -72,11 +73,11 @@ async function verifySeed() {
     }
 
     console.log('======================================================================');
-    console.log(`🔍 KIỂM CHỨNG TOÀN DIỆN 29 BẢNG, 100% CỘT & CHẤT LƯỢNG (PROFILE ${profile.name.toUpperCase()})`);
+    console.log(`🔍 KIỂM CHỨNG TOÀN DIỆN ${SEEDED_TABLES.length} BẢNG, 100% CỘT & CHẤT LƯỢNG (PROFILE ${profile.name.toUpperCase()})`);
     console.log('======================================================================\n');
 
     const summary: Array<Record<string, any>> = [];
-    for (const spec of ALL_29_TABLES) {
+    for (const spec of SEEDED_TABLES) {
       const conn = ds[spec.dsKey];
       const [{ cnt }] = await conn.query(`SELECT COUNT(*) AS cnt FROM \`${spec.table}\``);
       const count = Number(cnt);
@@ -172,6 +173,12 @@ async function verifySeed() {
       ['voucher_usages.order_id -> csm_order.orders.id', vus.filter((v) => !orderIds.has(v.order_id)).length],
       ['notifications.user_id -> csm_auth.users.id', notifs.filter((n) => !userIds.has(n.user_id)).length],
     ];
+    checks.push(
+      [
+        'payments.order_id -> csm_order.orders.id',
+        (await ds.payment.query('SELECT order_id FROM payments')).filter((p: any) => !orderIds.has(p.order_id)).length,
+      ],
+    );
     for (const [label, orphans] of checks) {
       if (orphans > 0) {
         failures++;
@@ -208,7 +215,35 @@ async function verifySeed() {
         /^(\d)\1{4,}$/.test(String(Math.round(Number(oi.price_snapshot)))),
     );
 
+    // Tổng tiền = tạm tính + phí giao (0 hoặc phí chuẩn) - giảm giá; tạm tính = tổng các dòng hàng
+    const badTotals: unknown[] = await ds.order.query(`
+      SELECT o.id FROM orders o
+      JOIN (SELECT order_id, SUM(price_snapshot * quantity) AS lines_total FROM order_items GROUP BY order_id) i ON i.order_id = o.id
+      WHERE o.idempotency_key LIKE 'seed-%'
+        AND (o.subtotal_amount <> i.lines_total
+          OR o.total_amount <> GREATEST(0, o.subtotal_amount + IF(o.subtotal_amount >= 100000, 0, 15000) - o.discount_amount))
+    `);
+    // Sổ kho: nhập + hoàn - xuất = tồn; giữ chỗ còn treo = reserved_quantity (chỉ xét dòng tồn có phiếu nhập)
+    const badLedger: unknown[] = await ds.inventory.query(`
+      SELECT s.id FROM stocks s
+      JOIN (
+        SELECT stock_id,
+          SUM(CASE type WHEN 'IN' THEN quantity WHEN 'RETURN' THEN quantity WHEN 'OUT' THEN -quantity ELSE 0 END) AS on_hand
+        FROM stock_transactions GROUP BY stock_id
+        HAVING SUM(reference_id LIKE 'SEED-INIT-%') > 0
+      ) t ON t.stock_id = s.id
+      WHERE t.on_hand <> s.quantity
+    `);
+    const badVoucherCounts: unknown[] = await ds.discount.query(`
+      SELECT v.id FROM vouchers v
+      JOIN (SELECT voucher_id, COUNT(*) AS used FROM voucher_usages WHERE status = 'USED' GROUP BY voucher_id) u ON u.voucher_id = v.id
+      WHERE v.used_count < u.used OR v.used_count > v.usage_limit
+    `);
+
     const sanityChecks: Array<[string, number]> = [
+      ['orders: tạm tính, phí giao, giảm giá và tổng tiền không khớp', badTotals.length],
+      ['stocks: sổ nhập/xuất không khớp tồn', badLedger.length],
+      ['vouchers: số lượt dùng không khớp voucher_usages', badVoucherCounts.length],
       ['products: giá bất thường (<3k, >2M hoặc lặp số)', badPrices.length],
       ['order_items: giá snapshot bất thường (<3k, >2M hoặc lặp số)', badOrderItems.length],
       ['combos: combo_price >= original_price', badCombos.length],
@@ -231,7 +266,7 @@ async function verifySeed() {
       console.error(`\n❌ Kiểm tra hoàn tất với ${failures} mục cần lưu ý.`);
       process.exitCode = 1;
     } else {
-      console.log('\n✅ TẤT CẢ 29 BẢNG, 100% CỘT, 12 ENUM, PHÂN BỐ THỜI GIAN & QUAN HỆ LIÊN DB ĐỀU ĐẠT!');
+      console.log(`\n✅ TẤT CẢ ${SEEDED_TABLES.length} BẢNG, CỘT, ENUM, SỔ KHO, TIỀN ĐƠN HÀNG & QUAN HỆ LIÊN DB ĐỀU ĐẠT!`);
     }
   } finally {
     for (const [, dataSource] of entries) {
