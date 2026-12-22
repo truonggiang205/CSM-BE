@@ -1,5 +1,7 @@
 import { Reflector } from '@nestjs/core';
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { InventoryController } from './inventory.controller';
+import { InternalOnlyGuard } from './guards/internal-only.guard';
 import { RolesGuard } from './guards/roles.guard';
 
 describe('RolesGuard Test (Tu choi dung role & phan quyen chi nhanh)', () => {
@@ -73,4 +75,37 @@ describe('RolesGuard Test (Tu choi dung role & phan quyen chi nhanh)', () => {
     );
     expect(guard.canActivate(context)).toBe(true);
   });
+
+  it('7. BRANCH_MANAGER chua duoc gan chi nhanh -> Tu choi 403 Forbidden', () => {
+    jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(['BRANCH_MANAGER']);
+    const context = createMockExecutionContext({ 'x-user-role': 'BRANCH_MANAGER' }, { branchId: 'br-01' });
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+  });
+});
+
+describe('Endpoint kho noi bo (InternalOnlyGuard)', () => {
+  const guard = new InternalOnlyGuard();
+  const contextWith = (headers: Record<string, string>) =>
+    ({ switchToHttp: () => ({ getRequest: () => ({ headers }) }) }) as any;
+
+  beforeEach(() => {
+    process.env.INTERNAL_SECRET = 'unit-test-internal-secret-min-32-chars!!';
+  });
+
+  it.each(['CUSTOMER', 'STAFF', 'BRANCH_MANAGER', 'ADMIN'])('%s khong co khoa noi bo -> 403', (role) => {
+    expect(() => guard.canActivate(contextWith({ 'x-user-role': role }))).toThrow(ForbiddenException);
+  });
+
+  it('Sai khoa noi bo -> 403, dung khoa -> cho phep', () => {
+    expect(() => guard.canActivate(contextWith({ 'x-internal-secret': 'sai' }))).toThrow(ForbiddenException);
+    expect(guard.canActivate(contextWith({ 'x-internal-secret': process.env.INTERNAL_SECRET! }))).toBe(true);
+  });
+
+  it.each(['reserveStock', 'confirmDeductStock', 'releaseStock', 'returnStock', 'getOpenReservations'] as const)(
+    '%s da gan InternalOnlyGuard',
+    (method) => {
+      const guards = Reflect.getMetadata('__guards__', InventoryController.prototype[method]) || [];
+      expect(guards).toContain(InternalOnlyGuard);
+    },
+  );
 });

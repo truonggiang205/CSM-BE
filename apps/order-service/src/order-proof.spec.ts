@@ -34,9 +34,10 @@ describe('Ảnh minh chứng đóng gói / giao hàng (POST /orders/:id/proof)',
           provide: getRepositoryToken(Order),
           useValue: {
             findOne: jest.fn().mockImplementation(() => Promise.resolve({ ...currentOrder })),
-            save: jest.fn().mockImplementation((o) => {
-              currentOrder = { ...o };
-              return Promise.resolve(currentOrder);
+            update: jest.fn().mockImplementation((where, changes) => {
+              if (where.status !== currentOrder.status) return Promise.resolve({ affected: 0 });
+              currentOrder = { ...currentOrder, ...changes };
+              return Promise.resolve({ affected: 1 });
             }),
           },
         },

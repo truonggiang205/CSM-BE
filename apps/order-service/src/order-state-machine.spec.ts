@@ -11,6 +11,9 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
 jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 
+/** Mọi lời gọi kho phải kèm khoá nội bộ, nếu không inventory-service sẽ trả 403 */
+const internalOptions = expect.objectContaining({ headers: { 'x-internal-secret': 'test-internal-secret' } });
+
 describe('Order Service State Machine Test (May trang thai don hang)', () => {
   let orderController: OrderController;
   let orderRepository: any;
@@ -19,6 +22,7 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
   let currentOrder: Order;
 
   beforeEach(async () => {
+    process.env.INTERNAL_SECRET = 'test-internal-secret';
     currentOrder = {
       id: 'order-sm-01',
       user_id: 'usr-customer-01',
@@ -46,9 +50,10 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
 
     orderRepository = {
       findOne: jest.fn().mockImplementation(() => Promise.resolve({ ...currentOrder })),
-      save: jest.fn().mockImplementation((order) => {
-        currentOrder = { ...order };
-        return Promise.resolve(currentOrder);
+      update: jest.fn().mockImplementation((where, changes) => {
+        if (where.status !== currentOrder.status) return Promise.resolve({ affected: 0 });
+        currentOrder = { ...currentOrder, ...changes };
+        return Promise.resolve({ affected: 1 });
       }),
     };
 
@@ -129,6 +134,7 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       expect(mockedAxios.post).toHaveBeenCalledWith(
         expect.stringContaining('/inventory/confirm-deduct'),
         expect.anything(),
+        internalOptions,
       );
     });
   });
@@ -146,6 +152,7 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       expect(mockedAxios.post).toHaveBeenCalledWith(
         expect.stringContaining('/inventory/confirm-deduct'),
         expect.anything(),
+        internalOptions,
       );
     });
 
@@ -161,6 +168,7 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       expect(mockedAxios.post).toHaveBeenCalledWith(
         expect.stringContaining('/inventory/release-stock'),
         expect.anything(),
+        internalOptions,
       );
     });
 
@@ -300,6 +308,7 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       expect(mockedAxios.post).not.toHaveBeenCalledWith(
         expect.stringContaining('/inventory/release-stock'),
         expect.anything(),
+        internalOptions,
       );
     });
 
@@ -383,7 +392,7 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
           HttpStatus.FORBIDDEN,
         ),
       );
-      expect(orderRepository.save).not.toHaveBeenCalled();
+      expect(orderRepository.update).not.toHaveBeenCalled();
     });
 
     it('BRANCH_MANAGER vẫn được huỷ đơn đã PAID của chi nhánh mình', async () => {
@@ -400,7 +409,7 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       ).rejects.toThrow(
         new HttpException('Nhân viên chỉ được cập nhật đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN),
       );
-      expect(orderRepository.save).not.toHaveBeenCalled();
+      expect(orderRepository.update).not.toHaveBeenCalled();
     });
 
     it('STAFF chưa được gán chi nhánh -> Bị từ chối 403 Forbidden', async () => {
@@ -408,6 +417,56 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       await expect(
         orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CONFIRMED }, noBranchReq),
       ).rejects.toThrow(new HttpException('Tài khoản chưa được phân công chi nhánh', HttpStatus.FORBIDDEN));
+    });
+  });
+
+  describe('5. Thanh toán và huỷ đến cùng lúc', () => {
+    const internalReq = { headers: { 'x-internal-secret': 'test-internal-secret' } };
+    const customerReq = { user: { id: 'usr-customer-01', role: 'CUSTOMER' }, headers: {} };
+
+    beforeEach(() => {
+      currentOrder.payment_method = 'MOMO';
+    });
+
+    it('Cổng thanh toán chuyển thẳng PENDING -> PAID trong một bước, trừ kho đúng một lần', async () => {
+      const updated = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.PAID }, internalReq);
+      expect(updated.status).toBe(OrderStatus.PAID);
+      expect(updated.confirmed_at).toBeInstanceOf(Date);
+      expect(updated.paid_at).toBeInstanceOf(Date);
+      expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+      expect(mockedAxios.post.mock.calls[0][0]).toContain('/inventory/confirm-deduct');
+    });
+
+    it('Kho báo đơn đã trừ (khách vừa trả tiền) -> lệnh huỷ nhận 409, đơn và voucher giữ nguyên', async () => {
+      currentOrder.voucher_code = 'CSM20K';
+      mockedAxios.post.mockRejectedValueOnce({ response: { status: 409, data: {} } });
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, customerReq),
+      ).rejects.toMatchObject({ status: HttpStatus.CONFLICT });
+      expect(orderRepository.update).not.toHaveBeenCalled();
+      expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+    });
+
+    it('Kho không phản hồi khi huỷ -> 503, đơn vẫn PENDING để thử lại', async () => {
+      mockedAxios.post.mockRejectedValueOnce(new Error('timeout'));
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, customerReq),
+      ).rejects.toMatchObject({ status: HttpStatus.SERVICE_UNAVAILABLE });
+      expect(currentOrder.status).toBe(OrderStatus.PENDING);
+    });
+
+    it('Trạng thái đã bị đổi trước khi ghi -> 409, không hoàn kho và không hoàn voucher', async () => {
+      currentOrder.payment_method = 'COD';
+      currentOrder.status = OrderStatus.CONFIRMED;
+      currentOrder.voucher_code = 'CSM20K';
+      const stale = { ...currentOrder };
+      currentOrder.status = OrderStatus.PAID;
+      orderRepository.findOne.mockResolvedValueOnce(stale);
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, customerReq),
+      ).rejects.toMatchObject({ status: HttpStatus.CONFLICT });
+      expect(currentOrder.status).toBe(OrderStatus.PAID);
+      expect(mockedAxios.post).not.toHaveBeenCalled();
     });
   });
 });
