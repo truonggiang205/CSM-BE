@@ -32,7 +32,10 @@ export class RolesGuard implements CanActivate {
     // Kiểm tra phạm vi chi nhánh cho BRANCH_MANAGER khi nhập kho
     if (userRole === 'BRANCH_MANAGER') {
       const targetBranchId = req.body?.branchId || req.params?.branchId;
-      if (targetBranchId && userBranchId && targetBranchId.toString() !== userBranchId.toString()) {
+      if (targetBranchId && !userBranchId) {
+        throw new ForbiddenException('Tài khoản chưa được phân công chi nhánh');
+      }
+      if (targetBranchId && targetBranchId.toString() !== userBranchId.toString()) {
         throw new ForbiddenException('Quản lý chi nhánh chỉ được phép thao tác trên đúng chi nhánh được phân công');
       }
     }

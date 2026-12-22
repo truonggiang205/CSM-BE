@@ -1,0 +1,635 @@
+import { Order, OrderStatus } from '../../../apps/order-service/src/entities/order.entity';
+import { OrderItem } from '../../../apps/order-service/src/entities/order-item.entity';
+import { OrderReview } from '../../../apps/order-service/src/entities/order-review.entity';
+import { OutboxEvent, OutboxStatus } from '../../../apps/order-service/src/entities/outbox-event.entity';
+import { StoreSetting } from '../../../apps/order-service/src/entities/store-setting.entity';
+import { VoucherUsage, UsageStatus } from '../../../apps/discount-service/src/entities/voucher-usage.entity';
+import { FlashSalePurchase, FlashSalePurchaseStatus } from '../../../apps/discount-service/src/entities/flash-sale-purchase.entity';
+import { StockTransaction, TransactionType } from '../../../apps/inventory-service/src/entities/stock-transaction.entity';
+import { Payment, PaymentStatus } from '../../../apps/payment-service/src/entities/payment.entity';
+import { Voucher } from '../../../apps/discount-service/src/entities/voucher.entity';
+import { MEDIA, seedUuid } from '../config';
+import {
+  chunkArray,
+  DELIVERY_ADDRESSES,
+  DELIVERY_NOTES,
+  generateDistributedPastDate,
+  pickOne,
+  pickWeighted,
+  randInt,
+  REVIEW_COMMENTS_BY_RATING,
+} from '../generators';
+import { SeedContext } from '../types';
+import { initialStockTransaction } from './03-inventory.seed';
+
+const BASE_SHIPPING_FEE = 15000;
+const FREE_SHIPPING_THRESHOLD = 100000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+/** Đơn đã xong nằm rải rác nhiều tháng; đơn đang xử lý phải mới, không có đơn "đang giao" từ nửa năm trước */
+function pickCreatedAt(rng: () => number, status: OrderStatus, forceToday: boolean): Date {
+  const now = Date.now();
+  if (status === OrderStatus.PENDING) return new Date(now - randInt(rng, 1, 10) * MINUTE);
+  if (forceToday) {
+    const startOfToday = new Date().setHours(0, 0, 0, 0);
+    return new Date(Math.max(startOfToday, now - randInt(rng, 1, 6) * HOUR));
+  }
+  if (status === OrderStatus.DELIVERING) return new Date(now - randInt(rng, 25, 90) * MINUTE);
+  if (status === OrderStatus.CONFIRMED || status === OrderStatus.PAID) {
+    return new Date(now - randInt(rng, 10, 24 * 60) * MINUTE);
+  }
+  return generateDistributedPastDate(rng);
+}
+
+/** Tính tiền giảm giống discount-service (voucher freeship chỉ giảm tối đa bằng phí giao hàng) */
+function computeDiscount(voucher: Voucher, subtotal: number, shippingFee: number): number {
+  const value = Number(voucher.discount_value);
+  if (voucher.is_freeship) return Math.min(value, shippingFee);
+  if (voucher.discount_type === 'FIXED_AMOUNT') return Math.min(value, subtotal);
+  const percent = Math.round((subtotal * value) / 100);
+  return Math.min(percent, Number(voucher.max_discount_amount) || percent, subtotal);
+}
+
+export async function seedOrderModule(ctx: SeedContext): Promise<void> {
+  const { profile, rng } = ctx;
+  const admin = ctx.usersByEmail.get('admin@csm.vn')!;
+  const activeVouchers = Array.from(ctx.vouchersByCode.values()).filter((v) => v.is_active && !v.owner_user_id);
+  const todayCampaign = ctx.campaignsByName.get('Giờ Vàng Siêu Hời Hôm Nay');
+  const todayFsItems = Array.from(ctx.flashSaleItemsByKey.entries())
+    .filter(([k]) => todayCampaign && k.startsWith(`${todayCampaign.name}::`))
+    .map(([, v]) => v);
+
+  const paymentMethods = ['COD', 'MOMO', 'ZALOPAY', 'ATM'] as const;
+
+  // Chuẩn bị dữ liệu đồng bộ sang csm_discount & csm_inventory sau khi insert orders
+  const voucherUsagesDraft: Array<Partial<VoucherUsage>> = [];
+  const flashSalePurchasesDraft: Array<Partial<FlashSalePurchase>> = [];
+  const orderStockTxDraft: Array<Partial<StockTransaction>> = [];
+  const paymentsDraft: Array<Partial<Payment>> = [];
+  /** Phần chênh cần bù để sổ kho khớp tồn: đã xuất (nhập thêm từng ấy), đang giữ chỗ, và tồn bù cho đơn giữ chỗ */
+  const stockDeltas = new Map<string, { netOut: number; reserved: number; topUp: number }>();
+  const voucherUses = new Map<string, number>();
+
+  await ctx.ds.order.transaction(async (em) => {
+    const settingRepo = em.getRepository(StoreSetting);
+    const orderRepo = em.getRepository(Order);
+    const itemRepo = em.getRepository(OrderItem);
+    const reviewRepo = em.getRepository(OrderReview);
+    const outboxRepo = em.getRepository(OutboxEvent);
+
+    // 1. StoreSetting (singleton id = 'default')
+    let settingCreated = 0;
+    let settingSkipped = 0;
+    if (!(await settingRepo.findOne({ where: { id: 'default' } }))) {
+      await settingRepo.save(
+        settingRepo.create({
+          id: 'default',
+          store_name: 'Chuỗi Cửa Hàng Tiện Lợi CSM',
+          hotline: '1900 6868',
+          support_email: 'hotro@csm.vn',
+          headquarters: '01 Võ Văn Ngân, Phường Linh Chiểu, TP. Thủ Đức, TP.HCM',
+          opening_hours: 'Mở cửa 24/7 (Tất cả các ngày trong tuần)',
+          base_shipping_fee: BASE_SHIPPING_FEE,
+          free_shipping_threshold: FREE_SHIPPING_THRESHOLD,
+          payment_timeout_minutes: 15,
+          enable_cod: true,
+          enable_momo: true,
+          enable_zalopay: true,
+          enable_atm: true,
+          updated_by: admin.email,
+        }),
+      );
+      settingCreated++;
+    } else {
+      settingSkipped++;
+    }
+    ctx.reports.push({
+      database: 'csm_order',
+      table: 'store_settings',
+      created: settingCreated,
+      skipped: settingSkipped,
+      total: await settingRepo.count(),
+      notes: 'Cấu hình hệ thống chuẩn toàn chuỗi (id="default")',
+    });
+
+    // 2. Sinh Orders + OrderItems + OutboxEvents với phân bố trạng thái thực tế:
+    //    SHIPPED ~62%, PAID ~12%, CONFIRMED ~10%, DELIVERING ~6%, PENDING ~4%, CANCELLED ~6%
+    const existingOrderIds = new Set((await orderRepo.find({ select: ['id'] })).map((o) => o.id));
+    const ordersToInsert: Array<Partial<Order>> = [];
+    const itemsToInsert: Array<Partial<OrderItem>> = [];
+    const outboxToInsert: Array<Partial<OutboxEvent>> = [];
+    const shippedForReview: Array<{ orderId: string; userId: string; userName: string; firstItemName: string; createdAt: Date }> = [];
+
+    // Đảm bảo các đơn đầu tiên chắc chắn phủ đủ 6 OrderStatus
+    const forcedStatuses: OrderStatus[] = [
+      OrderStatus.PENDING,
+      OrderStatus.CONFIRMED,
+      OrderStatus.PAID,
+      OrderStatus.DELIVERING,
+      OrderStatus.SHIPPED,
+      OrderStatus.CANCELLED,
+      // 3 đơn online bị huỷ: cần hoàn tiền, chưa trả tiền, đã hoàn tiền
+      OrderStatus.CANCELLED,
+      OrderStatus.CANCELLED,
+      OrderStatus.CANCELLED,
+    ];
+
+    for (let i = 0; i < profile.orderCount; i++) {
+      const orderId = seedUuid(`order:v2:${i}`);
+      if (existingOrderIds.has(orderId)) continue;
+
+      const customer = ctx.customers[i % ctx.customers.length];
+      const branchId = ctx.activeBranchIds[i % ctx.activeBranchIds.length];
+      const status: OrderStatus =
+        i < forcedStatuses.length
+          ? forcedStatuses[i]
+          : pickWeighted(rng, [
+              { value: OrderStatus.SHIPPED, weight: 62 },
+              { value: OrderStatus.PAID, weight: 12 },
+              { value: OrderStatus.CONFIRMED, weight: 10 },
+              { value: OrderStatus.DELIVERING, weight: 6 },
+              { value: OrderStatus.CANCELLED, weight: 6 },
+              { value: OrderStatus.PENDING, weight: 4 },
+            ]);
+
+      // Ràng buộc nghiệp vụ thanh toán hợp lệ:
+      // - PENDING chỉ dùng thanh toán online (MOMO/ZALOPAY/ATM)
+      // - CONFIRMED chỉ dùng COD
+      let paymentMethod: (typeof paymentMethods)[number] = pickWeighted(rng, [
+        { value: 'COD', weight: 48 },
+        { value: 'MOMO', weight: 24 },
+        { value: 'ZALOPAY', weight: 16 },
+        { value: 'ATM', weight: 12 },
+      ]);
+      if (status === OrderStatus.PENDING && paymentMethod === 'COD') paymentMethod = 'MOMO';
+      if (status === OrderStatus.PAID && paymentMethod === 'COD') paymentMethod = 'ZALOPAY';
+      if (i >= 6 && i < forcedStatuses.length && paymentMethod === 'COD') paymentMethod = 'MOMO';
+      if (status === OrderStatus.CONFIRMED) paymentMethod = 'COD'; // đơn online đi thẳng PENDING -> PAID
+
+      const createdAt = pickCreatedAt(rng, status, i < 12);
+      const isToday = createdAt.getTime() >= new Date().setHours(0, 0, 0, 0);
+
+      // Sinh 1–5 dòng sản phẩm / combo trong mỗi đơn
+      const lineCount = pickWeighted(rng, [
+        { value: 1, weight: 20 },
+        { value: 2, weight: 32 },
+        { value: 3, weight: 28 },
+        { value: 4, weight: 14 },
+        { value: 5, weight: 6 },
+      ]);
+
+      let subtotal = 0;
+      let firstItemName = '';
+      const stockNeeds = new Map<string, number>(); // product_id -> số lượng, đã tách combo thành từng món
+      const need = (productId: string, quantity: number) =>
+        stockNeeds.set(productId, (stockNeeds.get(productId) || 0) + quantity);
+
+      const useCombo = ctx.activeCombos.length > 0 && (i === 4 || i % 8 === 0);
+      if (useCombo) {
+        const combo = ctx.activeCombos[i % ctx.activeCombos.length];
+        const qty = randInt(rng, 1, 2);
+        const price = Number(combo.combo_price);
+        subtotal += price * qty;
+        firstItemName = combo.name;
+        const snapshot = (combo.items || []).map((ci) => ({
+          productId: ci.product_id,
+          productName: ci.product_name || 'Sản phẩm combo',
+          quantity: ci.quantity,
+        }));
+        for (const part of snapshot) need(part.productId, part.quantity * qty);
+        itemsToInsert.push({
+          id: seedUuid(`order-item:${orderId}:combo`),
+          order: { id: orderId } as Order,
+          product_id: combo.id,
+          product_name_snapshot: combo.name,
+          price_snapshot: price,
+          quantity: qty,
+          item_type: 'COMBO',
+          combo_id: combo.id,
+          combo_items_snapshot: snapshot,
+          created_at: createdAt,
+        });
+      }
+
+      // Suất Giờ Vàng chỉ gắn với đơn đặt hôm nay (chiến dịch bắt đầu hôm nay); bảo đảm có cả RESERVED và RELEASED
+      const fsItem =
+        todayCampaign && todayFsItems.length > 0 && isToday && (i === 4 || i === 5 || i % 3 === 0)
+          ? todayFsItems[i % todayFsItems.length]
+          : null;
+      if (fsItem) {
+        const price = Number(fsItem.sale_price);
+        subtotal += price;
+        need(fsItem.product_id, 1);
+        firstItemName = firstItemName || fsItem.product_name;
+        itemsToInsert.push({
+          id: seedUuid(`order-item:${orderId}:flash`),
+          order: { id: orderId } as Order,
+          product_id: fsItem.product_id,
+          product_name_snapshot: fsItem.product_name,
+          price_snapshot: price,
+          quantity: 1,
+          item_type: 'PRODUCT',
+          combo_id: null,
+          combo_items_snapshot: null,
+          created_at: createdAt,
+        });
+        flashSalePurchasesDraft.push({
+          id: seedUuid(`fsp:${orderId}:${fsItem.id}`),
+          order_id: orderId,
+          user_id: customer.id,
+          campaign_id: todayCampaign!.id,
+          flash_sale_item_id: fsItem.id,
+          product_id: fsItem.product_id,
+          quantity: 1,
+          sale_price: price,
+          status: status === OrderStatus.CANCELLED ? FlashSalePurchaseStatus.RELEASED : FlashSalePurchaseStatus.RESERVED,
+          created_at: createdAt,
+        });
+      }
+
+      const prodLines = useCombo ? Math.max(0, lineCount - 1) : lineCount;
+      for (let k = 0; k < prodLines; k++) {
+        const prod = ctx.activeProducts[(i * 7 + k * 13) % ctx.activeProducts.length];
+        if (prod.id === fsItem?.product_id) continue;
+        const unitPrice = Number(prod.base_price);
+        const qty = unitPrice >= 100000 ? 1 : randInt(rng, 1, 4);
+        subtotal += unitPrice * qty;
+        need(prod.id, qty);
+        if (!firstItemName) firstItemName = prod.name;
+
+        itemsToInsert.push({
+          id: seedUuid(`order-item:${orderId}:p:${k}`),
+          order: { id: orderId } as Order,
+          product_id: prod.id,
+          product_name_snapshot: prod.name,
+          price_snapshot: unitPrice,
+          quantity: qty,
+          item_type: 'PRODUCT',
+          combo_id: null,
+          combo_items_snapshot: null,
+          created_at: createdAt,
+        });
+      }
+
+      const shippingFee = subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : BASE_SHIPPING_FEE;
+
+      // Áp dụng voucher cho khoảng 1/4 số đơn, chỉ mã còn hiệu lực lúc đặt và còn lượt của khách đó
+      let voucherCode: string | null = null;
+      let discountAmount = 0;
+      if (i === 5 || i % 4 === 1) {
+        const usable = activeVouchers.filter(
+          (v) =>
+            new Date(v.start_date) <= createdAt &&
+            createdAt <= new Date(v.end_date) &&
+            v.used_count < v.usage_limit &&
+            subtotal >= Number(v.min_order_value) &&
+            (voucherUses.get(`${v.id}::${customer.id}`) || 0) < v.max_usage_per_user &&
+            computeDiscount(v, subtotal, shippingFee) > 0,
+        );
+        if (usable.length > 0) {
+          const v = usable[i % usable.length];
+          voucherCode = v.code;
+          discountAmount = computeDiscount(v, subtotal, shippingFee);
+          const useKey = `${v.id}::${customer.id}`;
+          voucherUses.set(useKey, (voucherUses.get(useKey) || 0) + 1);
+          voucherUsagesDraft.push({
+            id: seedUuid(`vu:${orderId}:${v.id}`),
+            voucher_id: v.id,
+            user_id: customer.id,
+            order_id: orderId,
+            status: status === OrderStatus.CANCELLED ? UsageStatus.REFUNDED : UsageStatus.USED,
+            created_at: createdAt,
+          });
+        }
+      }
+
+      const isOnline = paymentMethod !== 'COD';
+      // Một nửa đơn online bị huỷ là đã trả tiền rồi mới huỷ, nên có giao dịch cần hoàn / đã hoàn tiền
+      const cancelledAfterPaid = status === OrderStatus.CANCELLED && isOnline && i % 2 === 0;
+
+      // Sổ kho theo đúng luồng thật: giữ chỗ -> xuất kho khi xác nhận/trả tiền -> huỷ thì bỏ giữ chỗ hoặc hoàn kho
+      for (const [productId, quantity] of stockNeeds) {
+        const stock = ctx.stocksByKey.get(`${productId}::${branchId}`);
+        if (!stock) continue;
+        const deducted = status !== OrderStatus.PENDING && (status !== OrderStatus.CANCELLED || !isOnline || cancelledAfterPaid);
+        const flow: Array<[TransactionType, number]> = [[TransactionType.RESERVE, 0]];
+        if (deducted) flow.push([TransactionType.OUT, 5 * MINUTE]);
+        if (status === OrderStatus.CANCELLED) {
+          flow.push([deducted ? TransactionType.RETURN : TransactionType.CANCEL_RESERVE, 12 * MINUTE]);
+        }
+        for (const [type, delay] of flow) {
+          orderStockTxDraft.push({
+            id: seedUuid(`tx:ord:${orderId}:${stock.id}:${type}`),
+            stock_id: stock.id,
+            type,
+            quantity,
+            reference_id: orderId,
+            created_at: new Date(createdAt.getTime() + delay),
+          });
+        }
+        const delta = stockDeltas.get(stock.id) || { netOut: 0, reserved: 0, topUp: 0 };
+        if (status === OrderStatus.PENDING) {
+          delta.reserved += quantity;
+          const available = Number(stock.quantity) + delta.topUp - Number(stock.reserved_quantity) - delta.reserved;
+          if (available < 0) delta.topUp -= available;
+        } else if (status !== OrderStatus.CANCELLED) {
+          delta.netOut += quantity;
+        }
+        stockDeltas.set(stock.id, delta);
+      }
+
+      const totalAmount = Math.max(0, subtotal + shippingFee - discountAmount);
+      const confirmedAt = [OrderStatus.CONFIRMED, OrderStatus.PAID, OrderStatus.DELIVERING, OrderStatus.SHIPPED].includes(status)
+        ? new Date(createdAt.getTime() + 5 * 60_000)
+        : null;
+      const paidAt =
+        isOnline && (cancelledAfterPaid || [OrderStatus.PAID, OrderStatus.DELIVERING, OrderStatus.SHIPPED].includes(status))
+          ? new Date(createdAt.getTime() + 7 * 60_000)
+          : null;
+      const deliveringAt = [OrderStatus.DELIVERING, OrderStatus.SHIPPED].includes(status)
+        ? new Date(createdAt.getTime() + 18 * 60_000)
+        : null;
+      const shippedAt = status === OrderStatus.SHIPPED ? new Date(createdAt.getTime() + 36 * 60_000) : null;
+      const cancelledAt = status === OrderStatus.CANCELLED ? new Date(createdAt.getTime() + 12 * 60_000) : null;
+
+      if (isOnline) {
+        const refunded = cancelledAfterPaid && i % 4 === 0;
+        paymentsDraft.push({
+          id: seedUuid(`payment:${orderId}`),
+          order_id: orderId,
+          branch_id: branchId,
+          provider: 'SIMULATION',
+          txn_ref: `SEED-${orderId}`,
+          amount: totalAmount,
+          status: refunded
+            ? PaymentStatus.REFUNDED
+            : cancelledAfterPaid
+              ? PaymentStatus.REFUND_REQUIRED
+              : paidAt
+                ? PaymentStatus.COMPLETED
+                : status === OrderStatus.CANCELLED
+                  ? PaymentStatus.FAILED
+                  : PaymentStatus.CREATED,
+          provider_transaction_no: paidAt ? `SEED${orderId.slice(0, 8).toUpperCase()}` : null,
+          response_code: paidAt ? '00' : status === OrderStatus.CANCELLED ? '24' : null,
+          raw_response: paidAt ? { source: 'seed', paymentMethod } : null,
+          note: cancelledAfterPaid ? 'Khách huỷ đơn sau khi đã thanh toán (dữ liệu demo)' : null,
+          received_at: paidAt,
+          refunded_at: refunded ? new Date(cancelledAt!.getTime() + 2 * HOUR) : null,
+          refunded_by: refunded ? admin.id : null,
+          created_at: createdAt,
+        });
+      }
+
+      ordersToInsert.push({
+        id: orderId,
+        user_id: customer.id,
+        branch_id: branchId,
+        subtotal_amount: subtotal,
+        discount_amount: discountAmount,
+        total_amount: totalAmount,
+        payment_method: paymentMethod,
+        status,
+        voucher_code: voucherCode,
+        recipient_name: customer.full_name || 'Khách CSM',
+        recipient_phone: customer.phone || '0900000000',
+        shipping_address: DELIVERY_ADDRESSES[i % DELIVERY_ADDRESSES.length],
+        note: i % 3 === 0 ? DELIVERY_NOTES[i % DELIVERY_NOTES.length] : null,
+        idempotency_key: `seed-${orderId}`,
+        confirmed_at: confirmedAt,
+        paid_at: paidAt,
+        delivering_at: deliveringAt,
+        shipped_at: shippedAt,
+        cancelled_at: cancelledAt,
+        packing_proof_urls:
+          status === OrderStatus.DELIVERING || status === OrderStatus.SHIPPED
+            ? [i % 2 === 0 ? MEDIA.proofs.packing1 : MEDIA.proofs.packing2]
+            : null,
+        delivery_proof_urls:
+          status === OrderStatus.SHIPPED
+            ? [i % 2 === 0 ? MEDIA.proofs.delivery1 : MEDIA.proofs.delivery2]
+            : null,
+        created_at: createdAt,
+      });
+
+      if (status === OrderStatus.SHIPPED) {
+        shippedForReview.push({
+          orderId,
+          userId: customer.id,
+          userName: customer.full_name || customer.email,
+          firstItemName,
+          createdAt,
+        });
+      }
+
+      // Chỉ đơn vừa đặt mới còn sự kiện chờ gửi. Đơn cũ để PENDING thì order-service sẽ đẩy lại thông báo của nhiều tháng trước.
+      const isPendingOutbox = status === OrderStatus.PENDING;
+      outboxToInsert.push({
+        id: seedUuid(`outbox:${orderId}`),
+        event_type: status === OrderStatus.PENDING ? 'order.created' : 'order.status_changed',
+        aggregate_id: orderId,
+        payload: {
+          orderId,
+          userId: customer.id,
+          branchId,
+          status,
+          totalAmount,
+          paymentMethod,
+          occurredAt: createdAt.toISOString(),
+        },
+        status: isPendingOutbox ? OutboxStatus.PENDING : OutboxStatus.SENT,
+        attempts: isPendingOutbox ? 0 : 1,
+        last_error: null,
+        available_at: isPendingOutbox ? createdAt : null,
+        sent_at: isPendingOutbox ? null : new Date(createdAt.getTime() + 1500),
+        created_at: createdAt,
+      });
+    }
+
+    // Thêm sự kiện hệ thống có aggregate_id = NULL & sự kiện lịch sử từng lỗi trước khi gửi thành công (phủ 9/9 cột)
+    const sysEvents = [
+      { id: seedUuid('outbox:system:0'), attempts: 1, last_error: null },
+      { id: seedUuid('outbox:system:retry-sample'), attempts: 2, last_error: 'Recovered after transient AMQP timeout (historical)' },
+    ];
+    for (let s = 0; s < sysEvents.length; s++) {
+      const se = sysEvents[s];
+      if (!(await outboxRepo.findOne({ where: { id: se.id } }))) {
+        outboxToInsert.push({
+          id: se.id,
+          event_type: 'system.daily_summary',
+          aggregate_id: null,
+          payload: { source: 'seed', batch: s },
+          status: OutboxStatus.SENT,
+          attempts: se.attempts,
+          last_error: se.last_error,
+          sent_at: new Date(),
+        });
+      }
+    }
+
+    for (const chunk of chunkArray(ordersToInsert, 60)) {
+      await orderRepo.createQueryBuilder().insert().into(Order).values(chunk).orIgnore().execute();
+    }
+    for (const chunk of chunkArray(itemsToInsert, 100)) {
+      await itemRepo.createQueryBuilder().insert().into(OrderItem).values(chunk).orIgnore().execute();
+    }
+    for (const chunk of chunkArray(outboxToInsert, 100)) {
+      await outboxRepo.createQueryBuilder().insert().into(OutboxEvent).values(chunk).orIgnore().execute();
+    }
+
+    // 3. OrderReviews trên các đơn SHIPPED (phân bố điểm thực tế: 5★ 55%, 4★ 25%, 3★ 12%, 2★ 5%, 1★ 3%)
+    const existingReviewOrderIds = new Set((await reviewRepo.find({ select: ['order_id'] })).map((r) => r.order_id));
+    const reviewsToInsert: Array<Partial<OrderReview>> = [];
+    for (let i = 0; i < Math.min(profile.reviewCount, shippedForReview.length); i++) {
+      const target = shippedForReview[i];
+      if (existingReviewOrderIds.has(target.orderId)) continue;
+      const rating = pickWeighted(rng, [
+        { value: 5, weight: 55 },
+        { value: 4, weight: 25 },
+        { value: 3, weight: 12 },
+        { value: 2, weight: 5 },
+        { value: 1, weight: 3 },
+      ]);
+      reviewsToInsert.push({
+        id: seedUuid(`review:${target.orderId}`),
+        order_id: target.orderId,
+        user_id: target.userId,
+        customer_name: target.userName,
+        rating,
+        comment: pickOne(rng, REVIEW_COMMENTS_BY_RATING[rating]),
+        purchased_item: i % 6 === 0 ? null : target.firstItemName,
+        created_at: new Date(Math.min(Date.now(), target.createdAt.getTime() + 2 * HOUR)),
+      });
+    }
+    for (const chunk of chunkArray(reviewsToInsert, 80)) {
+      await reviewRepo.createQueryBuilder().insert().into(OrderReview).values(chunk).orIgnore().execute();
+    }
+
+    const seededIds = new Set(Array.from({ length: profile.orderCount }, (_, i) => seedUuid(`order:v2:${i}`)));
+    const allOrders = await orderRepo.find({ order: { created_at: 'DESC' } });
+    ctx.allSeededOrders = allOrders.filter((o) => seededIds.has(o.id));
+
+    ctx.reports.push({
+      database: 'csm_order',
+      table: 'orders',
+      created: ordersToInsert.length,
+      skipped: profile.orderCount - ordersToInsert.length,
+      total: allOrders.length,
+      notes: 'Phân bố thực tế 62% SHIPPED, 12% PAID, 10% CONFIRMED, 6% DELIVERING, 6% CANCELLED, 4% PENDING',
+    });
+    ctx.reports.push({
+      database: 'csm_order',
+      table: 'order_items',
+      created: itemsToInsert.length,
+      skipped: 0,
+      total: await itemRepo.count(),
+      notes: '1–5 dòng/đơn, đủ cả PRODUCT và COMBO (có combo_items_snapshot)',
+    });
+    ctx.reports.push({
+      database: 'csm_order',
+      table: 'order_reviews',
+      created: reviewsToInsert.length,
+      skipped: 0,
+      total: await reviewRepo.count(),
+      notes: 'Đánh giá 1–5 sao theo phân bố thực tế, có cả purchased_item và NULL',
+    });
+    ctx.reports.push({
+      database: 'csm_order',
+      table: 'outbox_events',
+      created: outboxToInsert.length,
+      skipped: 0,
+      total: await outboxRepo.count(),
+      notes: 'SENT; chỉ đơn vừa đặt còn PENDING + sự kiện hệ thống aggregate_id=NULL',
+    });
+  });
+
+  // 4. Đồng bộ voucher_usages & flash_sale_purchases sang csm_discount
+  await ctx.ds.discount.transaction(async (em) => {
+    const vuRepo = em.getRepository(VoucherUsage);
+    const fspRepo = em.getRepository(FlashSalePurchase);
+
+    for (const chunk of chunkArray(voucherUsagesDraft, 100)) {
+      await vuRepo.createQueryBuilder().insert().into(VoucherUsage).values(chunk).orIgnore().execute();
+    }
+    for (const chunk of chunkArray(flashSalePurchasesDraft, 100)) {
+      await fspRepo.createQueryBuilder().insert().into(FlashSalePurchase).values(chunk).orIgnore().execute();
+    }
+
+    // used_count không được nhỏ hơn số lượt dùng thật trong voucher_usages
+    if (voucherUsagesDraft.length > 0) {
+      await em.query(
+        `UPDATE vouchers v
+         JOIN (SELECT voucher_id, COUNT(*) AS used FROM voucher_usages WHERE status = 'USED' GROUP BY voucher_id) u
+           ON u.voucher_id = v.id
+         SET v.used_count = GREATEST(v.used_count, u.used)`,
+      );
+    }
+
+    ctx.reports.push({
+      database: 'csm_discount',
+      table: 'voucher_usages',
+      created: voucherUsagesDraft.length,
+      skipped: 0,
+      total: await vuRepo.count(),
+      notes: 'Đủ USED và REFUNDED khớp 100% với orders',
+    });
+    ctx.reports.push({
+      database: 'csm_discount',
+      table: 'flash_sale_purchases',
+      created: flashSalePurchasesDraft.length,
+      skipped: 0,
+      total: await fspRepo.count(),
+      notes: 'Đủ RESERVED và RELEASED khớp 100% với orders',
+    });
+  });
+
+  // 5. Đồng bộ stock_transactions theo đơn hàng sang csm_inventory
+  await ctx.ds.inventory.transaction(async (em) => {
+    const txRepo = em.getRepository(StockTransaction);
+    for (const chunk of chunkArray(orderStockTxDraft, 100)) {
+      await txRepo.createQueryBuilder().insert().into(StockTransaction).values(chunk).orIgnore().execute();
+    }
+    // Bù sổ kho: phần đã bán phải từng được nhập, phần đang giữ chỗ phải hiện ở reserved_quantity
+    for (const [stockId, { netOut, reserved, topUp }] of stockDeltas) {
+      if (netOut + topUp > 0) {
+        const received = initialStockTransaction(stockId, netOut + topUp);
+        await em.query(
+          `INSERT INTO stock_transactions (id, stock_id, type, quantity, reference_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE quantity = quantity + ?`,
+          [received.id, stockId, received.type, received.quantity, received.reference_id, received.created_at, received.quantity],
+        );
+      }
+      if (reserved + topUp > 0) {
+        await em.query('UPDATE stocks SET quantity = quantity + ?, reserved_quantity = reserved_quantity + ? WHERE id = ?', [
+          topUp,
+          reserved,
+          stockId,
+        ]);
+      }
+    }
+
+    const txReport = ctx.reports.find((r) => r.table === 'stock_transactions');
+    if (txReport) {
+      txReport.created += orderStockTxDraft.length;
+      txReport.total = await txRepo.count();
+      txReport.notes = 'Đủ 5 TransactionType: IN, OUT, RESERVE, CANCEL_RESERVE, RETURN (có cả reference_id=NULL)';
+    }
+  });
+
+  // 6. Sổ giao dịch thanh toán của các đơn online
+  await ctx.ds.payment.transaction(async (em) => {
+    const paymentRepo = em.getRepository(Payment);
+    for (const chunk of chunkArray(paymentsDraft, 100)) {
+      await paymentRepo.createQueryBuilder().insert().into(Payment).values(chunk).orIgnore().execute();
+    }
+    ctx.reports.push({
+      database: 'csm_payment',
+      table: 'payments',
+      created: paymentsDraft.length,
+      skipped: 0,
+      total: await paymentRepo.count(),
+      notes: 'Mỗi đơn online một giao dịch: chờ trả, thành công, thất bại, cần hoàn và đã hoàn tiền',
+    });
+  });
+}

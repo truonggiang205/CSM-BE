@@ -298,4 +298,89 @@ describe('Order Service Saga Rollback Test (Ep loi DB sau khi reserve-stock)', (
     await expect(orderController.createOrder(mockReq, orderDto as any)).rejects.toThrow(HttpException);
     expect(calls['/flash-sales/release']?.length).toBe(1);
   });
+
+  describe('Thông tin giao hàng, chống đặt trùng và đối soát kho', () => {
+    const mockReq = { user: { id: 'usr-dl-1', role: 'CUSTOMER' }, headers: { 'idempotency-key': 'dat-hang-0001' } };
+    const orderDto = {
+      branchId: 'br-01',
+      items: [{ productId: 'prod-001', quantity: 1 }],
+      recipientName: 'Nguyễn Văn A',
+      recipientPhone: '0901234567',
+      shippingAddress: '99 Võ Văn Ngân, Thủ Đức',
+      note: 'Gọi trước khi giao',
+      paymentMethod: 'COD',
+    };
+
+    beforeEach(() => {
+      mockedAxios.get.mockImplementation((url: string) =>
+        url.includes('/branches/')
+          ? Promise.resolve({ data: { id: 'br-01' } } as any)
+          : Promise.resolve({ data: { id: 'prod-001', name: 'Trà', base_price: 10000 } } as any),
+      );
+      mockedAxios.post.mockResolvedValue({ data: { success: true } } as any);
+      orderRepository.save = jest.fn().mockImplementation((o) => Promise.resolve({ ...o }));
+      orderRepository.find = jest.fn();
+      orderRepository.findOne.mockResolvedValue(null);
+    });
+
+    it('Lưu đủ người nhận, số điện thoại, địa chỉ và ghi chú vào đơn', async () => {
+      await orderController.createOrder(mockReq, orderDto as any);
+      expect(orderRepository.save.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          recipient_name: 'Nguyễn Văn A',
+          recipient_phone: '0901234567',
+          shipping_address: '99 Võ Văn Ngân, Thủ Đức',
+          note: 'Gọi trước khi giao',
+          idempotency_key: 'dat-hang-0001',
+        }),
+      );
+    });
+
+    it('Gửi lại cùng Idempotency-Key -> trả đơn cũ, không giữ hàng lần hai', async () => {
+      orderRepository.findOne.mockResolvedValue({ id: 'ord-cu', status: 'CONFIRMED', payment_method: 'COD' });
+      const res = await orderController.createOrder(mockReq, orderDto as any);
+      expect(res.orderId).toBe('ord-cu');
+      expect(mockedAxios.post).not.toHaveBeenCalled();
+      expect(orderRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('Hai request cùng khoá chạy song song: bên lưu sau nhả hàng rồi trả về đơn của bên lưu trước', async () => {
+      orderRepository.findOne
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 'ord-truoc', status: 'CONFIRMED', payment_method: 'COD' });
+      orderRepository.save.mockRejectedValueOnce(Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' }));
+      const res = await orderController.createOrder(mockReq, orderDto as any);
+      expect(res.orderId).toBe('ord-truoc');
+      expect(mockedAxios.post.mock.calls.some(([url]) => String(url).includes('/inventory/release-stock'))).toBe(true);
+    });
+
+    it('Giữ hàng quá thời gian phản hồi -> vẫn gọi release-stock phòng khi kho đã giữ', async () => {
+      const urls: string[] = [];
+      mockedAxios.post.mockImplementation((url: string) => {
+        urls.push(url);
+        return url.includes('reserve-stock')
+          ? Promise.reject(new Error('timeout'))
+          : Promise.resolve({ data: { success: true } } as any);
+      });
+      await expect(orderController.createOrder(mockReq, orderDto as any)).rejects.toThrow(HttpException);
+      expect(urls.some((u) => u.includes('/inventory/release-stock'))).toBe(true);
+    });
+
+    it('Đối soát: nhả hàng khi không có đơn hoặc đơn đã huỷ, trừ kho khi đơn đã xác nhận, bỏ qua đơn PENDING', async () => {
+      const item = { branchId: 'br-01', items: [{ productId: 'prod-001', quantity: 1 }] };
+      mockedAxios.get.mockResolvedValue({
+        data: ['mat', 'huy', 'xacnhan', 'cho'].map((referenceId) => ({ referenceId, ...item })),
+      } as any);
+      orderRepository.find.mockResolvedValue([
+        { id: 'huy', status: 'CANCELLED' },
+        { id: 'xacnhan', status: 'CONFIRMED' },
+        { id: 'cho', status: 'PENDING' },
+      ]);
+      await expect(orderController.reconcileReservations()).resolves.toEqual({
+        released: ['mat', 'huy'],
+        deducted: ['xacnhan'],
+      });
+      expect(mockedAxios.post).toHaveBeenCalledTimes(3);
+    });
+  });
 });

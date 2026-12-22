@@ -3,6 +3,8 @@ import { Request, Response } from 'express';
 import axios from 'axios';
 import * as jwt from 'jsonwebtoken';
 import { requireEnv } from '@csm/config';
+import { PaymentLedgerService } from './payment-ledger.service';
+import { Payment, PaymentStatus } from './entities/payment.entity';
 import {
   VnpayConfig,
   buildVnpayPaymentUrl,
@@ -43,8 +45,15 @@ export function escapeHtml(str: any): string {
     .replace(/'/g, '&#39;');
 }
 
+/** Không lưu chữ ký vào sổ giao dịch */
+function withoutSignature(query: Record<string, any>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(query).filter(([key]) => !key.startsWith('vnp_SecureHash')));
+}
+
 @Controller('payments')
 export class PaymentController {
+  constructor(private readonly ledger: PaymentLedgerService) {}
+
   @Get('health')
   getHealth() {
     return { status: 'ok', service: 'payment-service' };
@@ -361,6 +370,23 @@ export class PaymentController {
     }
   }
 
+  /**
+   * Số phút còn lại trước khi order-service tự huỷ đơn. Dùng chung giá trị ở trang Cài đặt để link VNPay
+   * không sống lâu hơn đơn hàng (khách sẽ không trả tiền cho đơn đã huỷ).
+   */
+  private async getRemainingMinutes(order: any): Promise<number> {
+    let timeout = getPaymentTimeoutMinutes();
+    try {
+      const { data } = await axios.get(`${getOrderServiceUrl()}/settings`, { timeout: 5000 });
+      if (Number(data?.paymentTimeoutMinutes) > 0) timeout = Number(data.paymentTimeoutMinutes);
+    } catch {
+      // không đọc được cài đặt thì dùng giá trị trong biến môi trường
+    }
+    const createdAt = new Date(order.created_at).getTime();
+    const elapsed = Number.isFinite(createdAt) ? Math.max(0, (Date.now() - createdAt) / 60_000) : 0;
+    return Math.floor(timeout - elapsed);
+  }
+
   // Tạo URL thanh toán VNPay có chữ ký HMAC-SHA512; số tiền luôn lấy từ đơn hàng, không tin số tiền client gửi
   private async createVnpayPayment(cfg: VnpayConfig, body: { orderId: string }, req: Request) {
     const order = await this.fetchOrder(body.orderId);
@@ -378,13 +404,19 @@ export class PaymentController {
       throw new HttpException('Số tiền đơn hàng không hợp lệ', HttpStatus.BAD_REQUEST);
     }
 
+    const expireMinutes = await this.getRemainingMinutes(order);
+    if (expireMinutes < 1) {
+      throw new HttpException('Đơn hàng đã quá hạn thanh toán, vui lòng đặt lại', HttpStatus.BAD_REQUEST);
+    }
+
     const { url, txnRef } = buildVnpayPaymentUrl(cfg, {
       orderId: body.orderId,
       amount,
       ipAddr: normalizeClientIp((req.headers['x-forwarded-for'] as string) || req.ip),
       returnUrl: `${getPublicGatewayUrl()}/api/v1/payments/vnpay/return`,
-      expireMinutes: getPaymentTimeoutMinutes(),
+      expireMinutes,
     });
+    await this.ledger.ensure(order, 'VNPAY', txnRef);
 
     console.log(`[PaymentService] Tạo link VNPay cho Order ${body.orderId}, TxnRef ${txnRef}, số tiền ${amount}`);
     return {
@@ -396,16 +428,21 @@ export class PaymentController {
     };
   }
 
-  // Ghi nhận thanh toán VNPay: đối chiếu số tiền rồi chuyển đơn sang PAID (idempotent)
-  private async confirmVnpayPayment(orderId: string, vnpAmount: number) {
-    const order = await this.fetchOrder(orderId);
-    if (!order) {
-      throw new HttpException(`Không tìm thấy đơn hàng ${orderId}`, HttpStatus.NOT_FOUND);
-    }
-    if (Math.round(Number(order.total_amount)) * 100 !== Number(vnpAmount)) {
-      throw new HttpException('Số tiền thanh toán không khớp với đơn hàng', HttpStatus.BAD_REQUEST);
-    }
-    return this.processPaymentSuccess(orderId);
+  /** Ghi giao dịch VNPay thành công vào sổ rồi cập nhật đơn. Số tiền và chữ ký đã được kiểm tra trước đó. */
+  private recordVnpay(order: any, query: Record<string, any>) {
+    return this.ledger
+      .ensure(order, 'VNPAY', String(query.vnp_TxnRef))
+      .then((payment) =>
+        this.ledger.recordReceived(payment, {
+          providerTransactionNo: query.vnp_TransactionNo ? String(query.vnp_TransactionNo) : null,
+          responseCode: String(query.vnp_ResponseCode),
+          raw: withoutSignature(query),
+        }),
+      );
+  }
+
+  private isAmountMatched(order: any, vnpAmount: unknown) {
+    return Math.round(Number(order.total_amount)) * 100 === Number(vnpAmount);
   }
 
   // Return URL: VNPay chuyển trình duyệt của khách về đây sau khi thanh toán
@@ -413,16 +450,20 @@ export class PaymentController {
   async vnpayReturn(@Query() query: Record<string, any>, @Res() res: Response) {
     const cfg = getVnpayConfig();
     const orderId = parseOrderIdFromTxnRef(query?.vnp_TxnRef);
-    let result: 'success' | 'failed' | 'invalid' | 'error' = 'failed';
+    let result: 'success' | 'failed' | 'invalid' | 'error' | 'refund' = 'failed';
 
     if (!cfg || !orderId || !verifyVnpayParams(query, cfg.hashSecret)) {
       result = 'invalid';
     } else if (isVnpaySuccess(query)) {
       try {
-        await this.confirmVnpayPayment(orderId, Number(query.vnp_Amount));
-        result = 'success';
+        const order = await this.fetchOrder(orderId);
+        if (!order || !this.isAmountMatched(order, query.vnp_Amount)) {
+          throw new Error('Không tìm thấy đơn hoặc số tiền không khớp');
+        }
+        const payment = await this.recordVnpay(order, query);
+        result = payment.status === PaymentStatus.COMPLETED ? 'success' : 'refund';
       } catch (err: any) {
-        // IPN có thể đã ghi nhận trước (chạy song song) -> kiểm tra lại trạng thái đơn
+        // Đã ghi sổ mà đơn chưa cập nhật kịp thì job đối soát xử lý tiếp; IPN cũng có thể đã ghi nhận trước
         const latest = await this.fetchOrder(orderId);
         result = latest && PAID_STATUSES.includes(latest.status) ? 'success' : 'error';
         console.error(`[PaymentService] VNPay return lỗi khi xác nhận đơn ${orderId}: ${err?.message}`);
@@ -446,24 +487,77 @@ export class PaymentController {
     const orderId = parseOrderIdFromTxnRef(query?.vnp_TxnRef);
     const order = orderId ? await this.fetchOrder(orderId) : null;
     if (!order) return { RspCode: '01', Message: 'Order not found' };
-    if (Math.round(Number(order.total_amount)) * 100 !== Number(query.vnp_Amount)) {
-      return { RspCode: '04', Message: 'Invalid amount' };
-    }
-    if (order.status !== 'PENDING') return { RspCode: '02', Message: 'Order already confirmed' };
+    if (!this.isAmountMatched(order, query.vnp_Amount)) return { RspCode: '04', Message: 'Invalid amount' };
 
-    if (!isVnpaySuccess(query)) {
-      console.log(`[PaymentService] VNPay IPN: đơn ${orderId} thanh toán không thành công (code ${query.vnp_ResponseCode})`);
-      return { RspCode: '00', Message: 'Confirm Success' };
-    }
-
+    const responded = { RspCode: '00', Message: 'Confirm Success' };
     try {
-      await this.processPaymentSuccess(orderId as string);
-      console.log(`[PaymentService] VNPay IPN: đã ghi nhận thanh toán đơn ${orderId}, mã GD VNPay ${query.vnp_TransactionNo}`);
-      return { RspCode: '00', Message: 'Confirm Success' };
+      const payment = await this.ledger.ensure(order, 'VNPAY', String(query.vnp_TxnRef));
+      if (!isVnpaySuccess(query)) {
+        await this.ledger.markFailed(payment, { responseCode: String(query.vnp_ResponseCode), raw: withoutSignature(query) });
+        return responded;
+      }
+      if (![PaymentStatus.CREATED, PaymentStatus.FAILED, PaymentStatus.RECEIVED].includes(payment.status)) {
+        return { RspCode: '02', Message: 'Order already confirmed' };
+      }
+      const recorded = await this.recordVnpay(order, query);
+      console.log(`[PaymentService] VNPay IPN: đơn ${orderId}, mã GD ${query.vnp_TransactionNo} -> ${recorded.status}`);
+      return responded;
     } catch (err: any) {
+      // Trả 99 để VNPay gửi lại; tiền đã ghi sổ (nếu kịp) thì job đối soát cũng tự xử lý
       console.error(`[PaymentService] VNPay IPN lỗi đơn ${orderId}: ${err?.message}`);
       return { RspCode: '99', Message: 'Unknown error' };
     }
+  }
+
+  // ----- Sổ giao dịch cho nhân sự cửa hàng -----
+
+  /** Danh tính do API Gateway gắn; main.ts đã xoá các header này nếu request không đi qua Gateway */
+  private getStaff(req: Request, roles: string[]) {
+    const role = String(req.headers['x-user-role'] || '');
+    const branchId = String(req.headers['x-branch-id'] || '');
+    if (!roles.includes(role)) {
+      throw new HttpException('Bạn không có quyền xem giao dịch thanh toán', HttpStatus.FORBIDDEN);
+    }
+    if (role !== 'ADMIN' && !branchId) {
+      throw new HttpException('Tài khoản chưa được phân công chi nhánh', HttpStatus.FORBIDDEN);
+    }
+    return { branchId: role === 'ADMIN' ? undefined : branchId, email: String(req.headers['x-user-email'] || req.headers['x-user-id'] || '') };
+  }
+
+  @Get('transactions')
+  async getTransactions(@Req() req: Request, @Query('orderId') orderId?: string, @Query('status') status?: string) {
+    const { branchId } = this.getStaff(req, ['ADMIN', 'BRANCH_MANAGER', 'STAFF']);
+    if (status && !(Object.values(PaymentStatus) as string[]).includes(status)) {
+      throw new HttpException('Trạng thái giao dịch không hợp lệ', HttpStatus.BAD_REQUEST);
+    }
+    return this.ledger.list({ orderId, status: status as PaymentStatus | undefined, branchId });
+  }
+
+  /** Quản lý xác nhận đã hoàn tiền cho khách (việc chuyển tiền thực hiện trên cổng thanh toán hoặc ngân hàng) */
+  @Post('transactions/:id/refunded')
+  @HttpCode(HttpStatus.OK)
+  async confirmRefund(@Param('id') id: string, @Req() req: Request, @Body() body?: { note?: string }) {
+    const { branchId, email } = this.getStaff(req, ['ADMIN', 'BRANCH_MANAGER']);
+    const payment = await this.ledger.findById(id);
+    if (!payment || (branchId && payment.branch_id !== branchId)) {
+      throw new HttpException('Không tìm thấy giao dịch', HttpStatus.NOT_FOUND);
+    }
+    const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 255) : undefined;
+    if (!(await this.ledger.confirmRefund(id, email, note))) {
+      throw new HttpException('Giao dịch này không ở trạng thái chờ hoàn tiền', HttpStatus.CONFLICT);
+    }
+    return { success: true, message: 'Đã ghi nhận hoàn tiền' };
+  }
+
+  /** Nội bộ: order-service báo một đơn đã trả tiền bị huỷ */
+  @Post('refund-required')
+  @HttpCode(HttpStatus.OK)
+  async requireRefund(@Req() req: Request, @Body() body: { orderId: string }) {
+    if (req.headers['x-internal-secret'] !== getInternalSecret()) {
+      throw new HttpException('Endpoint chỉ cho phép gọi nội bộ', HttpStatus.FORBIDDEN);
+    }
+    const updated = await this.ledger.requireRefund(String(body?.orderId || ''), 'Đơn hàng bị huỷ sau khi đã thanh toán');
+    return { success: true, updated };
   }
 
   private async processPaymentSuccess(orderId: string) {
@@ -505,30 +599,26 @@ export class PaymentController {
       };
     }
 
-    // 5. Nếu đang PENDING: Chuyển PENDING -> CONFIRMED (kích hoạt saga trừ kho) -> PAID.
-    //    Nếu đã CONFIRMED (kho đã trừ, ví dụ đơn cũ bị xác nhận tay trước khi khách trả tiền) thì chỉ cần lên PAID.
+    // 5. Ghi nhận vào sổ giao dịch rồi chuyển đơn sang PAID trong một bước (order-service trừ kho nếu đang PENDING)
     if (order.status === 'PENDING' || order.status === 'CONFIRMED') {
-      if (order.status === 'PENDING') {
-        console.log(`[PaymentService] Chuyển đơn ${orderId} từ PENDING -> CONFIRMED...`);
-        await axios.patch(
-          `${getOrderServiceUrl()}/orders/${orderId}/status`,
-          { status: 'CONFIRMED' },
-          { headers: { 'x-internal-secret': getInternalSecret() } },
+      const payment = await this.ledger.ensure(order, 'SIMULATION', `SIM-${orderId}`);
+      let settled: Payment;
+      try {
+        settled = await this.ledger.recordReceived(payment, { responseCode: '00' });
+      } catch (err: any) {
+        console.error(`[PaymentService] Đã ghi sổ nhưng chưa cập nhật được đơn ${orderId}: ${err?.message}`);
+        throw new HttpException(
+          'Đã nhận thanh toán, hệ thống đang cập nhật đơn hàng. Vui lòng kiểm tra lại sau ít phút',
+          HttpStatus.SERVICE_UNAVAILABLE,
         );
       }
-
-      console.log(`[PaymentService] Chuyển đơn ${orderId} từ CONFIRMED -> PAID...`);
-      const paidRes = await axios.patch(
-        `${getOrderServiceUrl()}/orders/${orderId}/status`,
-        { status: 'PAID' },
-        { headers: { 'x-internal-secret': getInternalSecret() } },
-      );
-
-      return {
-        idempotent: false,
-        status: 'PAID',
-        order: paidRes.data,
-      };
+      if (settled.status !== PaymentStatus.COMPLETED) {
+        throw new HttpException(
+          'Đơn hàng vừa bị huỷ. Giao dịch đã được ghi nhận để hoàn tiền',
+          HttpStatus.CONFLICT,
+        );
+      }
+      return { idempotent: false, status: 'PAID' };
     }
 
     throw new HttpException(

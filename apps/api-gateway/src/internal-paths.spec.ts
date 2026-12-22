@@ -1,0 +1,30 @@
+import { isInternalOnlyPath, isPublicEndpoint } from './proxy.controller';
+
+describe('API Gateway chặn endpoint nội bộ', () => {
+  it.each([
+    'inventory/reserve-stock',
+    'inventory/confirm-deduct',
+    'inventory/release-stock',
+    'inventory/return-stock',
+    'inventory/open-reservations',
+    'inventory/Reserve-Stock',
+    'inventory//release-stock',
+    'inventory/%72eserve-stock',
+    'discounts/vouchers/claim',
+    'flash-sales/release',
+    'combos/rollback-purchase',
+  ])('chặn %s', (path) => expect(isInternalOnlyPath(path)).toBe(true));
+
+  it.each(['inventory/add-stock', 'inventory/branch/br-01', 'orders', 'discounts/vouchers/validate', 'combos/abc%'])(
+    'cho qua %s',
+    (path) => expect(isInternalOnlyPath(path)).toBe(false),
+  );
+});
+
+describe('API Gateway cho khách chưa đăng nhập xem trang Ưu đãi', () => {
+  it.each(['today-deals', 'discounts/today-deals', 'flash-sales', 'combos'])('GET %s không cần đăng nhập', (path) =>
+    expect(isPublicEndpoint('GET', path)).toBe(true),
+  );
+
+  it('chỉ mở phương thức GET', () => expect(isPublicEndpoint('POST', 'discounts/today-deals')).toBe(false));
+});

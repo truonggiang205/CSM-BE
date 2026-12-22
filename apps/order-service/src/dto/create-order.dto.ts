@@ -1,14 +1,20 @@
-import { IsNotEmpty, IsString, IsArray, ValidateNested, IsNumber, Min, IsOptional, IsEnum } from 'class-validator';
-import { Type } from 'class-transformer';
+import { IsNotEmpty, IsString, IsArray, ValidateNested, IsNumber, IsInt, Min, Max, IsOptional, IsEnum, Length, MaxLength, Matches } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
 import { OrderStatus } from '../entities/order.entity';
+
+const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+
+/** Tối đa mỗi dòng hàng trong một đơn */
+export const MAX_LINE_QUANTITY = 9999;
 
 export class CreateOrderItemDto {
   @IsNotEmpty({ message: 'productId không được để trống' })
   @IsString()
   productId: string;
 
-  @IsNumber({}, { message: 'quantity phải là số' })
+  @IsInt({ message: 'Số lượng phải là số nguyên' })
   @Min(1, { message: 'Số lượng sản phẩm tối thiểu là 1' })
+  @Max(MAX_LINE_QUANTITY, { message: `Mỗi sản phẩm đặt tối đa ${MAX_LINE_QUANTITY}` })
   quantity: number;
 
   @IsOptional()
@@ -25,8 +31,9 @@ export class CreateOrderComboDto {
   @IsString()
   comboId: string;
 
-  @IsNumber({}, { message: 'quantity phải là số' })
+  @IsInt({ message: 'Số lượng phải là số nguyên' })
   @Min(1, { message: 'Số lượng combo tối thiểu là 1' })
+  @Max(MAX_LINE_QUANTITY, { message: `Mỗi combo đặt tối đa ${MAX_LINE_QUANTITY}` })
   quantity: number;
 }
 
@@ -47,9 +54,28 @@ export class CreateOrderDto {
   @Type(() => CreateOrderComboDto)
   combos?: CreateOrderComboDto[];
 
+  @Transform(trim)
   @IsNotEmpty({ message: 'Địa chỉ giao hàng không được để trống' })
   @IsString()
+  @MaxLength(500, { message: 'Địa chỉ giao hàng tối đa 500 ký tự' })
   shippingAddress: string;
+
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @Length(2, 100, { message: 'Tên người nhận từ 2 đến 100 ký tự' })
+  recipientName?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.replace(/[\s.-]/g, '') : value))
+  @Matches(/^(0|\+84)\d{9}$/, { message: 'Số điện thoại người nhận không hợp lệ' })
+  recipientPhone?: string;
+
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(500, { message: 'Ghi chú tối đa 500 ký tự' })
+  note?: string;
 
   @IsNotEmpty({ message: 'Phương thức thanh toán không được để trống' })
   @IsString()

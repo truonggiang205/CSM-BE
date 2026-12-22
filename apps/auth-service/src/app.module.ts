@@ -23,19 +23,22 @@ import { EmailVerification } from './entities/email-verification.entity';
     }),
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
-      useFactory: (configService: ConfigService) => ({
-        type: 'mysql',
-        url: configService.getOrThrow<string>('AUTH_DB_URL'),
-        entities: [User, RefreshToken, EmailVerification],
-        migrations: [__dirname + '/migrations/*{.ts,.js}'],
-        migrationsRun: configService.get<string>('DB_SYNC') === 'false',
-        synchronize:
+      useFactory: (configService: ConfigService) => {
+        const isSync =
           configService.get<string>('NODE_ENV') === 'development' ||
-          configService.get<string>('DB_SYNC') === 'true',
-        ssl: configService.get<string>('AUTH_DB_URL')?.includes('ssl-mode=REQUIRED')
-          ? { rejectUnauthorized: false }
-          : false,
-      }),
+          configService.get<string>('DB_SYNC') === 'true';
+        return {
+          type: 'mysql',
+          url: configService.getOrThrow<string>('AUTH_DB_URL'),
+          entities: [User, RefreshToken, EmailVerification],
+          migrations: [__dirname + '/migrations/*{.ts,.js}'],
+          migrationsRun: !isSync,
+          synchronize: isSync,
+          ssl: configService.get<string>('AUTH_DB_URL')?.includes('ssl-mode=REQUIRED')
+            ? { rejectUnauthorized: false }
+            : false,
+        };
+      },
 
       inject: [ConfigService],
     }),

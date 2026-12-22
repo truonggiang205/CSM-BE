@@ -1,10 +1,13 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 
+import { setupSecurity } from './security';
 import { setupSwagger } from './swagger';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  setupSecurity(app);
+
   // Bật CORS cho phép Frontend truy cập
   // CORS_ORIGINS="http://localhost:3000,https://csm.example.com" để giới hạn domain; bỏ trống = cho phép mọi origin (dev)
   const corsOrigins = (process.env.CORS_ORIGINS || '')
@@ -14,7 +17,7 @@ async function bootstrap() {
   app.enableCors({
     origin: corsOrigins.length ? corsOrigins : true,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    allowedHeaders: ['Content-Type', 'Accept', 'Authorization', 'x-requested-with', 'x-user-id'],
+    allowedHeaders: ['Content-Type', 'Accept', 'Authorization', 'x-requested-with', 'Idempotency-Key'],
     credentials: true,
   });
 

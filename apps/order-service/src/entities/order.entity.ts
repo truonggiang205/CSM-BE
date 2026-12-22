@@ -15,6 +15,7 @@ export enum OrderStatus {
 @Index(['branch_id'])
 @Index(['status'])
 @Index(['created_at'])
+@Index('UQ_orders_user_idempotency', ['user_id', 'idempotency_key'], { unique: true })
 export class Order {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -51,6 +52,23 @@ export class Order {
 
   @Column({ type: 'varchar', length: 50, nullable: true })
   voucher_code?: string | null;
+
+  // Thông tin giao hàng khách nhập lúc đặt (đơn tạo trước khi có các cột này để trống)
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  recipient_name?: string | null;
+
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  recipient_phone?: string | null;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  shipping_address?: string | null;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  note?: string | null;
+
+  /** Mã một lần đặt hàng do client sinh; gửi lại cùng mã thì nhận lại đơn cũ, không tạo đơn mới */
+  @Column({ type: 'varchar', length: 64, nullable: true, select: false })
+  idempotency_key?: string | null;
 
   // Mốc thời gian từng bước, để khách xem tiến trình đơn (null = chưa tới bước đó)
   @Column({ type: 'datetime', nullable: true })

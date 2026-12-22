@@ -1,5 +1,8 @@
-import { IsString, IsNotEmpty, IsNumber, Min, IsOptional, IsArray, ValidateNested } from 'class-validator';
+import { IsString, IsNotEmpty, IsInt, Min, Max, ArrayNotEmpty, IsOptional, IsArray, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
+
+/** Chặn số lượng vô lý (nhập nhầm) và tràn cột INT */
+const MAX_STOCK_QUANTITY = 1_000_000;
 
 export class AddStockDto {
   @IsString()
@@ -10,8 +13,9 @@ export class AddStockDto {
   @IsNotEmpty()
   productId: string;
 
-  @IsNumber()
+  @IsInt({ message: 'Số lượng phải là số nguyên' })
   @Min(1)
+  @Max(MAX_STOCK_QUANTITY)
   quantity: number;
 
   @IsOptional()
@@ -24,8 +28,9 @@ export class StockItemDto {
   @IsNotEmpty()
   productId: string;
 
-  @IsNumber()
+  @IsInt({ message: 'Số lượng phải là số nguyên' })
   @Min(1)
+  @Max(MAX_STOCK_QUANTITY)
   quantity: number;
 }
 
@@ -35,13 +40,14 @@ export class ReserveStockDto {
   branchId: string;
 
   @IsArray()
+  @ArrayNotEmpty()
   @ValidateNested({ each: true })
   @Type(() => StockItemDto)
   items: StockItemDto[];
 
-  @IsOptional()
+  @IsNotEmpty({ message: 'Thiếu referenceId (mã đơn hàng)' })
   @IsString()
-  referenceId?: string;
+  referenceId: string;
 }
 
 export class ConfirmDeductStockDto {
@@ -50,13 +56,14 @@ export class ConfirmDeductStockDto {
   branchId: string;
 
   @IsArray()
+  @ArrayNotEmpty()
   @ValidateNested({ each: true })
   @Type(() => StockItemDto)
   items: StockItemDto[];
 
-  @IsOptional()
+  @IsNotEmpty({ message: 'Thiếu referenceId (mã đơn hàng)' })
   @IsString()
-  referenceId?: string;
+  referenceId: string;
 }
 
 export class ReleaseStockDto {
@@ -65,11 +72,12 @@ export class ReleaseStockDto {
   branchId: string;
 
   @IsArray()
+  @ArrayNotEmpty()
   @ValidateNested({ each: true })
   @Type(() => StockItemDto)
   items: StockItemDto[];
 
-  @IsOptional()
+  @IsNotEmpty({ message: 'Thiếu referenceId (mã đơn hàng)' })
   @IsString()
-  referenceId?: string;
+  referenceId: string;
 }

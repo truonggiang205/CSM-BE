@@ -136,7 +136,7 @@ nano .env      # Ctrl+O, Enter để lưu; Ctrl+X để thoát
   - điền `SMTP_USER="ban@gmail.com"`, `SMTP_PASS="<App Password 16 ký tự>"`, `SMTP_FROM="CSM <ban@gmail.com>"` (App Password tạo ở *Tài khoản Google → Bảo mật → Mật khẩu ứng dụng*), **hoặc**
   - tạm đặt `REGISTER_REQUIRE_EMAIL_OTP="false"`.
 - **Thanh toán**: MoMo/ZaloPay dùng chế độ mô phỏng (`PAYMENT_SIMULATION="true"`). Phương thức **Thẻ ATM / VNPay** đi qua **cổng VNPay sandbox thật** khi điền `VNPAY_TMN_CODE` và `VNPAY_HASH_SECRET` (xem `docs/huong-dan-vnpay-sandbox.md`); để trống thì cũng quay về mô phỏng.
-- Muốn dùng lại mật khẩu dễ nhớ như README (`Admin@123456`…) cho buổi bảo vệ thì sửa các dòng `SEED_*_PASSWORD`, nhưng nhớ đây là web công khai trên Internet.
+- **Không** đặt lại các mật khẩu mẫu trong README cho VPS: repo công khai nên ai cũng biết. Muốn dễ nhớ thì tự đặt mật khẩu khác ở `SEED_*_PASSWORD` rồi chạy lại seed.
 
 ---
 
@@ -236,7 +236,10 @@ echo 'alias dc="docker compose -f ~/csm/CSM-BE/docker-compose.yml -f ~/csm/CSM-B
 | Deploy tay (giống Actions) | `bash ~/csm/CSM-BE/scripts/deploy/deploy.sh` |
 | Về đúng 1 phiên bản cũ | đặt `IMAGE_TAG="<mã commit đầy đủ 40 ký tự>"` trong `.env` rồi `dc up -d` |
 | Xem RAM | `free -h` và `docker stats --no-stream` |
-| Sao lưu DB | `docker exec csm-mysql sh -c 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --databases csm_auth csm_product csm_inventory csm_order csm_discount csm_notification' > ~/backup-$(date +%F).sql` |
+| Sao lưu DB | `bash scripts/deploy/backup-db.sh` (giữ 7 ngày trong `~/csm/backup`; `deploy.sh` tự chạy trước mỗi lần cập nhật toàn bộ) |
+| Đặt lịch sao lưu 2h đêm | `bash scripts/deploy/backup-db.sh --install-cron` |
+| Khôi phục DB | `gunzip -c ~/csm/backup/<file>.sql.gz \| docker exec -i csm-mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot'` |
+| Quay về bản trước | Đặt `IMAGE_TAG="<sha commit cũ>"` trong `.env`, rồi `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`. Nếu bản mới đã chạy migration thì khôi phục DB trước. |
 | Xem RabbitMQ UI | trên máy mình: `ssh -L 15672:127.0.0.1:15672 csm@<IP>` rồi mở `http://localhost:15672` |
 
 Sửa `.env` xong thì chạy `dc up -d` để container nhận giá trị mới.

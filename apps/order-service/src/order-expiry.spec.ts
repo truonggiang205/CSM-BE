@@ -38,7 +38,7 @@ describe('Tự huỷ đơn online quá hạn thanh toán', () => {
     orderRepository = {
       find: jest.fn(),
       findOne: jest.fn().mockImplementation(({ where }) => Promise.resolve(orders.get(where.id) ?? null)),
-      save: jest.fn().mockImplementation((o) => Promise.resolve(o)),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
     };
 
     const module: TestingModule = await Test.createTestingModule({

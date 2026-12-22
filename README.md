@@ -1,7 +1,7 @@
 # 🏪 CSM-BE: Backend hệ thống quản lý chuỗi cửa hàng tiện lợi
 
-> **CSM (Convenience Store Management)** là đồ án tốt nghiệp (Tiểu luận chuyên ngành) của **Nhóm 04**.
-> Hệ thống mô phỏng một chuỗi cửa hàng tiện lợi tại TP.HCM theo mô hình **O2O (Online to Offline)**: khách đặt hàng trên web, hệ thống chọn chi nhánh gần nhất còn hàng, nhân viên chi nhánh xác nhận, đóng gói và giao.
+> **CSM (Convenience Store Management)** là đồ án môn Tiểu luận chuyên ngành của **Nhóm 04**.
+> Hệ thống mô phỏng một chuỗi cửa hàng tiện lợi tại TP.HCM theo mô hình **O2O (Online to Offline)**: khách đặt hàng trên web, hệ thống gợi ý chi nhánh gần nhất và hiện tồn kho từng chi nhánh, nhân viên chi nhánh xác nhận, đóng gói và giao.
 
 Repo này chứa **backend** viết theo kiến trúc **microservices** bằng NestJS. Giao diện web nằm ở repo **[CSM-FE](https://github.com/truonggiang205/CSM-FE)**.
 
@@ -31,7 +31,7 @@ Repo này chứa **backend** viết theo kiến trúc **microservices** bằng N
 - Đăng ký tài khoản có **xác thực email bằng mã OTP 6 số**, đăng nhập, quên mật khẩu qua OTP, cập nhật hồ sơ và ảnh đại diện.
 - Xem danh mục và chi tiết sản phẩm, tìm kiếm, lọc, lưu sản phẩm yêu thích (wishlist).
 - **Chọn chi nhánh gần nhất** theo toạ độ GPS (công thức Haversine) và xem tồn kho của từng chi nhánh.
-- Đặt hàng với các phương thức **COD, MoMo, ATM/VNPay** (cổng online được mô phỏng).
+- Đặt hàng với các phương thức **COD, ATM/VNPay** (cổng VNPay sandbox), **MoMo, ZaloPay** (mô phỏng).
 - Áp **voucher**, mua **Flash Sale (Giờ Vàng)**, mua **combo**, vòng quay may mắn.
 - Theo dõi đơn hàng của mình, huỷ đơn chưa thanh toán, đánh giá đơn đã nhận.
 
@@ -50,7 +50,28 @@ Repo này chứa **backend** viết theo kiến trúc **microservices** bằng N
 - 📨 **Kiến trúc hướng sự kiện với RabbitMQ:** `order-service` phát sự kiện `order.created` / `order.status_changed` theo mẫu **Transactional Outbox** (lưu sự kiện cùng transaction với đơn, broker sập không mất sự kiện); `notification-service` tiêu thụ qua queue durable, có **retry + Dead Letter Queue** và **chống xử lý trùng** (idempotent theo `messageId`).
 - ⏱️ Tự huỷ đơn online chưa thanh toán sau `ORDER_PAYMENT_TIMEOUT_MINUTES` phút và trả hàng về kho.
 - 🛡️ API Gateway xác thực JWT tập trung, gắn header định danh nội bộ (`x-user-id`, `x-user-role`, `x-branch-id`) và **chặn giả mạo header** từ client. Refresh token có thể thu hồi, khoá đăng nhập 5 phút sau 5 lần sai mật khẩu.
+- 💳 **Sổ giao dịch thanh toán** (`csm_payment`): tiền nhận được ghi sổ trước rồi mới cập nhật đơn, tự đối soát mỗi phút; đơn huỷ sau khi trả tiền được đánh dấu cần hoàn tiền.
+- 🔂 Đặt hàng có **`Idempotency-Key`**: bấm nhiều lần hoặc mạng gửi lại vẫn chỉ tạo một đơn.
+- 🚦 API Gateway **giới hạn tần suất**, gắn header bảo mật, chặn API nội bộ và vô hiệu token của tài khoản bị khoá trong khoảng 10 giây.
 - ✅ Các service **dừng ngay khi khởi động (fail-fast)** nếu thiếu biến môi trường bắt buộc hoặc secret ngắn hơn 32 ký tự.
+
+### Vòng đời đơn hàng
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: đặt hàng trả online (giữ kho)
+    [*] --> CONFIRMED: đặt hàng COD (trừ kho)
+    PENDING --> PAID: cổng báo đã trả tiền (trừ kho)
+    PENDING --> CANCELLED: khách huỷ hoặc quá hạn (nhả kho)
+    CONFIRMED --> PAID: nhân viên thu tiền COD
+    CONFIRMED --> CANCELLED: huỷ (trả kho)
+    PAID --> DELIVERING: có ảnh đóng gói
+    PAID --> CANCELLED: shop huỷ (trả kho, đánh dấu hoàn tiền)
+    DELIVERING --> SHIPPED: có ảnh giao hàng
+    DELIVERING --> CANCELLED: giao không thành (trả kho)
+    SHIPPED --> [*]
+    CANCELLED --> [*]
+```
 
 ---
 
@@ -189,6 +210,21 @@ npm run seed      # chạy từ máy host, sau khi MySQL và các service đã l
 
 Seed tạo tài khoản demo, chi nhánh, danh mục, sản phẩm và tồn kho ban đầu. Seed **idempotent**: chạy lại chỉ cập nhật mật khẩu, vai trò, chi nhánh của tài khoản demo và gỡ khoá đăng nhập tạm thời nếu có. Dữ liệu nằm trong volume Docker nên giữ nguyên qua các lần `up --build`; chỉ cần seed lại khi DB trống (lần đầu, hoặc sau `docker compose down -v`).
 
+**Bộ dữ liệu demo đầy đủ** (đơn hàng, đánh giá, voucher, combo, Giờ Vàng, giao dịch thanh toán, thông báo) nạp thẳng vào MySQL, không cần service đang chạy:
+
+| Lệnh | Việc làm |
+|---|---|
+| `npm run seed:small` / `seed:full` / `seed:large` | Nạp khoảng 24 / 360 / 1.950 đơn cùng dữ liệu liên quan. Chạy lại không tạo trùng, không ghi đè sản phẩm đã sửa. Thêm `-- --sync-catalog` để lấy lại tên, giá, ảnh theo catalog. |
+| `npm run seed:verify` | Kiểm tra bảng, cột, tổng tiền đơn, sổ kho, quan hệ giữa các database. |
+| `npm run seed:verify-images` | Tải thử từng ảnh sản phẩm (cần Internet). |
+| `npm run seed:clean-anomalies` | **Chỉ liệt kê** sản phẩm, đơn hàng có giá bất thường. Thêm `-- --yes` để xoá. |
+| `npm run migration` | Chạy migration của cả 7 database. |
+
+- Đây là dữ liệu minh hoạ: khách hàng, đơn và đánh giá đều do script sinh ra, email dùng tên miền `example.com`. Không dùng số liệu này làm kết quả khảo sát hay thực nghiệm.
+- Trên máy chủ (`NODE_ENV=production` hoặc database ở máy khác), các lệnh nạp và xoá tự dừng. Sao lưu bằng `scripts/deploy/backup-db.sh` rồi mới thêm `-- --allow-production`.
+- Tên, giá và ảnh trong `mm-verified-products.json` tham khảo từ trang MM Mega Market ngày 22/12/2026. Ảnh tải trực tiếp từ trang gốc và thuộc về chủ sở hữu, chỉ dùng cho demo học tập.
+- Đơn `PENDING` sẽ tự huỷ sau 15 phút khi `order-service` chạy, đúng quy tắc hết hạn thanh toán.
+
 > ⚠️ Không chạy seed bên trong container `api-gateway` (image không có thư mục `scripts/` và `.env`).
 
 ### 4.6. Mở ứng dụng
@@ -249,6 +285,14 @@ npm run lint:eslint              # ESLint toàn bộ apps/ và libs/
 npm run build --workspaces --if-present   # build tất cả service
 ```
 
+**Test tích hợp với MySQL thật** (cần một MySQL 8 đang chạy, tự tạo và xoá database tạm):
+
+```bash
+TEST_MYSQL_URL="mysql://root:<mật khẩu>@127.0.0.1:3306" npm run test:integration
+```
+
+Bộ này kiểm tra điều mà repository giả không chứng minh được: 60 đơn cùng mua món còn 20, gửi lặp một yêu cầu, trả tiền và huỷ cùng lúc, thứ tự khoá, quay thưởng đồng thời, và migration trên database trống.
+
 Unit test bao phủ máy trạng thái đơn hàng, Saga và bù trừ, khoá bi quan khi giữ kho, idempotency, phân quyền, voucher/combo/Flash Sale, OTP email, cài đặt cửa hàng và kiểm tra biến môi trường.
 
 **Kiểm thử tích hợp và hiệu năng** (cần hệ thống đang chạy):
@@ -268,7 +312,9 @@ docker run --rm -i --network csm-be_csm-network grafana/k6 run - < scripts/bench
 
 **CI (GitHub Actions)**: workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) chạy khi push hoặc mở PR vào `main` và `dev`:
 1. **ESLint**, **Jest kèm coverage**, **build toàn bộ service**; báo cáo được lưu thành artifact `backend-reports`.
-2. **Gitleaks** quét secret trên toàn bộ lịch sử commit.
+2. **Test tích hợp** với MySQL 8 thật.
+3. **`npm audit`** thư viện chạy production, báo lỗi từ mức high.
+4. **Gitleaks** quét secret trên toàn bộ lịch sử commit.
 
 **Quy trình nhánh:** mọi thay đổi tạo PR vào `dev` và được kiểm thử ở đó trước, sau đó mới release `dev → main`.
 
@@ -284,7 +330,7 @@ CSM-BE/
 │   ├── product-service/          # product.controller, storefront/, entities, migrations
 │   ├── inventory-service/        # inventory + branch controller, Saga kho, migrations
 │   ├── order-service/            # order.controller (Saga), messaging/ (outbox), settings/, migrations
-│   ├── payment-service/          # payment.controller (mô phỏng)
+│   ├── payment-service/          # payment.controller (VNPay sandbox, mô phỏng), sổ giao dịch, migrations
 │   ├── notification-service/     # consumer RabbitMQ (messaging/), thông báo + newsletter, migrations
 │   └── discount-service/         # voucher, flash sale, combo, spin wheel, migrations
 ├── libs/
@@ -311,10 +357,10 @@ Danh sách đầy đủ kèm chú thích nằm trong [`.env.example`](.env.examp
 | Nhóm | Biến |
 | :--- | :--- |
 | Chung | `NODE_ENV`, `PORT`, `AUTH_PORT` … `DISCOUNT_PORT`, `UPLOAD_DIR` |
-| MySQL | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `AUTH_DB_URL`, `PRODUCT_DB_URL`, `INVENTORY_DB_URL`, `ORDER_DB_URL`, `DISCOUNT_DB_URL`, `NOTIFICATION_DB_URL` |
+| MySQL | `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `AUTH_DB_URL`, `PRODUCT_DB_URL`, `INVENTORY_DB_URL`, `ORDER_DB_URL`, `DISCOUNT_DB_URL`, `NOTIFICATION_DB_URL`, `PAYMENT_DB_URL` |
 | RabbitMQ | `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `RABBITMQ_URL`, `RABBITMQ_PORT`, `RABBITMQ_MANAGEMENT_PORT`, `RABBITMQ_PREFETCH`, `RABBITMQ_RETRY_DELAY_MS`, `RABBITMQ_MAX_RETRIES`, `OUTBOX_RELAY_INTERVAL_MS` |
 | Bảo mật (≥ 32 ký tự) | `JWT_SECRET`, `JWT_REFRESH_SECRET`, `INTERNAL_SECRET`, `PAYMENT_SIMULATION_SECRET` |
-| URL | `*_SERVICE_URL`, `PUBLIC_GATEWAY_URL`, `API_GATEWAY_URL`, `FRONTEND_URL`, `CORS_ORIGINS` |
+| URL | `*_SERVICE_URL`, `PUBLIC_GATEWAY_URL`, `API_GATEWAY_URL`, `FRONTEND_URL`, `CORS_ORIGINS`, `RATE_LIMIT_*` |
 | Đơn hàng | `ORDER_PAYMENT_TIMEOUT_MINUTES`, `ORDER_EXPIRY_JOB` |
 | Email OTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `STORE_WEBSITE_URL`, `REGISTER_REQUIRE_EMAIL_OTP` |
 | Seed / test | `SEED_PASSWORD`, `SEED_*_PASSWORD`, `TEST_API_URL`, `TEST_CLEANUP` |
@@ -328,7 +374,8 @@ Danh sách đầy đủ kèm chú thích nằm trong [`.env.example`](.env.examp
 
 ## ⚠️ 10. Hạn chế đã biết
 
-- **Thanh toán online là mô phỏng:** `payment-service` cấp token ký số hạn 10 phút thay cho cổng MoMo/VNPay thật. Khi lên production cần đặt `PAYMENT_SIMULATION=false` và tích hợp IPN/webhook chính thức.
+- **Chưa nhận tiền thật:** VNPay chạy ở môi trường sandbox, cần mã merchant của nhóm (xem [hướng dẫn](docs/huong-dan-vnpay-sandbox.md)); chưa cấu hình thì dùng trang mô phỏng. MoMo và ZaloPay luôn là mô phỏng. Hoàn tiền do quản lý chuyển tay rồi bấm xác nhận, chưa gọi API hoàn tiền của cổng.
+- **Bản NestJS 10:** còn một số cảnh báo `npm audit` mức trung bình chỉ hết khi nâng phiên bản lớn của NestJS và TypeORM.
 - **Thông báo mới ở trong ứng dụng:** sự kiện đơn hàng đã đi qua RabbitMQ và được lưu MySQL, nhưng chưa gửi email/SMS/push cho từng trạng thái đơn (email hiện chỉ dùng cho OTP).
 - **RabbitMQ chạy một node:** đủ cho một máy chủ của đồ án; chưa dựng cụm (cluster / quorum queue) để chịu lỗi khi cả máy chủ hỏng.
 - **Saga đặt hàng vẫn dùng HTTP đồng bộ** (có chủ đích, xem mục 2). Service discovery dựa vào DNS của Docker Compose, chưa có registry riêng (Consul/Eureka) cho triển khai nhiều máy.

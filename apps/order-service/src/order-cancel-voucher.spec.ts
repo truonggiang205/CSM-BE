@@ -33,7 +33,7 @@ describe('Huỷ đơn có voucher -> hoàn voucher (FE#46)', () => {
     process.env.INTERNAL_SECRET = 'unit-test-internal-secret-min-32-chars!!';
     orderRepository = {
       findOne: jest.fn(),
-      save: jest.fn().mockImplementation((o) => Promise.resolve(o)),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
     };
 
     const module: TestingModule = await Test.createTestingModule({

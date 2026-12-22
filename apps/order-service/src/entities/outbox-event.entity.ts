@@ -37,6 +37,10 @@ export class OutboxEvent {
   @CreateDateColumn({ type: 'datetime', precision: 3, default: () => 'CURRENT_TIMESTAMP(3)' })
   created_at: Date;
 
+  /** Chỉ gửi từ thời điểm này trở đi (null = gửi ngay). Sự kiện tạo đơn chờ Saga đặt hàng chạy xong. */
+  @Column({ type: 'datetime', precision: 3, nullable: true })
+  available_at?: Date | null;
+
   @Column({ type: 'datetime', nullable: true })
   sent_at?: Date | null;
 }

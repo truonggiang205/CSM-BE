@@ -1,0 +1,497 @@
+[
+  {
+    "sku": "SKU-DRK-005",
+    "productName": "Nước Khoáng Thiên Nhiên La Vie 500ml",
+    "imageUrl": "https://images.openfoodfacts.org/images/products/893/500/580/1029/front_fr.4.400.jpg",
+    "source": "Open Food Facts (Barcode 8935005801029)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-BEV-002",
+    "productName": "Nước Tăng Lực Red Bull Lon 250ml",
+    "imageUrl": "https://images.openfoodfacts.org/images/products/000/009/016/2909/front_en.122.400.jpg",
+    "source": "Open Food Facts (Barcode 90162909, 250 ml)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-SNK-004",
+    "productName": "Socola Đen Nguyên Chất Marou Đắk Lắk 70% 80g",
+    "imageUrl": "https://images.openfoodfacts.org/images/products/893/850/521/4726/front_fr.5.400.jpg",
+    "source": "Open Food Facts (Barcode 8938505214726, 80g)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-NDL-001",
+    "productName": "Mì Trộn Indomie Mi Goreng Đặc Biệt Gói 80g",
+    "imageUrl": "https://images.openfoodfacts.org/images/products/899/496/300/2800/front_en.90.400.jpg",
+    "source": "Open Food Facts (Barcode 8994963002800, 80g)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-INS-001",
+    "productName": "Cà Phê Hòa Tan G7 3in1 Trung Nguyên Hộp 18 Gói",
+    "imageUrl": "https://images.openfoodfacts.org/images/products/893/502/414/0239/front_en.3.400.jpg",
+    "source": "Open Food Facts (Barcode 8935024140239)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-INS-002",
+    "productName": "Trà Túi Lọc Lipton Nhãn Vàng Hộp 25 Gói",
+    "imageUrl": "https://images.openfoodfacts.org/images/products/872/060/863/2633/front_fr.14.400.jpg",
+    "source": "Open Food Facts (Barcode 8720608632633, x25)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-NDL-002",
+    "productName": "Mì Ly Cay Hàn Quốc Nongshim Shin Ramyun 68g",
+    "imageUrl": "https://salt.tikicdn.com/cache/550x550/ts/product/ab/4f/bc/ef44d6f555b9ad6073d5dc86c9e2e203.png",
+    "source": "Tiki (Nongshim Shin Ramyun ly 68g)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-NDL-003",
+    "productName": "Mì Ly Handy Hảo Hảo Tôm Chua Cay 67g",
+    "imageUrl": "https://salt.tikicdn.com/cache/550x550/ts/product/b9/82/92/42cef50a0c9a7ec972d6dac9f80f0877.png",
+    "source": "Tiki (Acecook Handy Hảo Hảo Tôm Chua Cay 67g)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-MLK-003",
+    "productName": "Lốc 4 Hộp Sữa Tươi Vinamilk Green Farm Ít Đường 180ml",
+    "imageUrl": "https://images.openfoodfacts.org/images/products/893/467/310/0458/front_en.4.400.jpg",
+    "source": "Open Food Facts (Barcode 8934673100458, Vinamilk Green Farm 180ml)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-MLK-004",
+    "productName": "Sữa Chua Uống Men Sống Yakult Lốc 5 Chai 65ml",
+    "imageUrl": "https://salt.tikicdn.com/cache/550x550/ts/product/fb/e0/7b/bcf7ff9b2a10bb715c71ec17778b4244.png",
+    "source": "Tiki (Yakult lốc 5 chai x 65ml)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-INS-003",
+    "productName": "Cà Phê Hòa Tan Nescafé 3in1 Đậm Vị Hộp 20 Gói",
+    "imageUrl": "https://salt.tikicdn.com/cache/550x550/ts/product/e5/3b/82/b2cf1d1d1ae51fa9433abc15147ce5c5.jpg",
+    "source": "Tiki (Nescafé 3in1 hộp 20 gói)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-HOM-004",
+    "productName": "Khăn Giấy Rút Hộp Pulppy 2 Lớp 180 Tờ",
+    "imageUrl": "https://salt.tikicdn.com/cache/550x550/ts/product/e3/10/dc/4f35ced8bfc025bf0c76034155b88339.jpg",
+    "source": "Tiki (Pulppy hộp 180 tờ 2 lớp)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-STN-001",
+    "productName": "Bút Bi Thiên Long TL-027 Mực Xanh (Vỉ 3 Cây)",
+    "imageUrl": "https://salt.tikicdn.com/cache/550x550/ts/product/eb/fc/24/32e3b51eec1e87099b1686aab918c3cd.png",
+    "source": "Tiki (Bút bi Thiên Long TL-027 xanh)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-STN-002",
+    "productName": "Pin Kiềm Energizer Max AA (Vỉ 2 Viên)",
+    "imageUrl": "https://salt.tikicdn.com/cache/550x550/ts/product/8c/1b/fc/6c7f019e8d9595dc6260ee20b1b42bf9.jpg",
+    "source": "Tiki (Pin kiềm Energizer Max AA)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-BEV-004",
+    "productName": "Lốc 6 Lon Nước Ngọt Coca-Cola Sleek 320ml",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/3/5/356977.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-BEV-005",
+    "productName": "Nước Ngọt Pepsi Không Calo Vị Chanh Lốc 6 Lon 320ml",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/3/8/387613.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-BEV-006",
+    "productName": "Nước Cam Ép Tropicana Twister Chai 1 Lít",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/3/6/360342.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-BEV-007",
+    "productName": "Nước Bù Khoáng 7Up Revive Chanh Muối Lốc 6 Chai 390ml",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/2/4/241214.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-SNK-001",
+    "productName": "Snack Khoai Tây Lay's Vị Tự Nhiên Lốc 4 Gói 90g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/_/4/_4_4_440775_20261118082212.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-SNK-002",
+    "productName": "Bánh Quy Oreo Nhân Kem Vani Hộp 288.75g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/2/4/242359.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-SNK-003",
+    "productName": "Bánh Quy Bơ Danisa Hộp Thiếc 200g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/2/1/213928.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-SNK-005",
+    "productName": "Socola KitKat 2F Gói 170g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/1/9/190017_2.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-SNK-007",
+    "productName": "Hạnh Nhân Bắp Nướng HBAF Hàn Quốc 120g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/_/4/_4_2_421394_20261118082451.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-NDL-007",
+    "productName": "Mì Khoai Tây Omachi Xốt Bò Hầm Lốc 5 Gói 80g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/3/3/339948.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-MLK-002",
+    "productName": "Lốc 4 Hộp Sữa Tươi Vinamilk 100% Có Đường 180ml",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/1/0/102975_1.jpg",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-MLK-005",
+    "productName": "Sữa Hạt Óc Chó TH True NUT Lốc 4 Hộp 180ml",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/3/1/313241.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-MLK-006",
+    "productName": "Sữa Lúa Mạch Nestlé Milo UHT Lốc 8 Hộp 180ml",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/4/3/434350.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-BKR-001",
+    "productName": "Bánh Mì Tươi Chà Bông Kinh Đô 80g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/3/5/358542.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-PAN-001",
+    "productName": "Tương Ớt Chin-Su Chai 250g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/2/0/201971.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-PAN-002",
+    "productName": "Nước Tương Đậu Nành Maggi Đậm Đặc Chai 300ml",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/1/8/184283.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-PER-003",
+    "productName": "Khẩu Trang Y Tế 4 Lớp Tulip Hộp 50 Cái",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/3/6/368499.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-PER-006",
+    "productName": "Dầu Gội Clear Men Mát Lạnh Bạc Hà Chai 170g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/1/7/173864.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-PER-007",
+    "productName": "Dầu Gội Clear Men Mát Lạnh Bạc Hà Chai 630g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/1/1/119166_3.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-PER-008",
+    "productName": "Khăn Giấy Ướt Không Mùi Bobby Care Gói 100 Miếng",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/1/8/185198.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-HOM-003",
+    "productName": "Nước Giặt OMO Matic Cửa Trước Bền Đẹp Túi 2.8kg",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/3/5/356030.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-DRK-006",
+    "productName": "Trà Xanh Ô Long TEA+ Lốc 6 Chai 450ml",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/_/w/_w_y_wysiwyg_b2c_product_1901_435910_20261118082232.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-BEV-001",
+    "productName": "Nước Aquafina Soda Lốc 6 Lon 320ml",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/3/9/391062.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-BEV-003",
+    "productName": "Nước Ngọt Coca-Cola Light Sleek Lốc 6 Lon 320ml",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/3/6/369385.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-MLK-001",
+    "productName": "Sữa Dinh Dưỡng Vinamilk ADM Gold Có Đường Lốc 4 Hộp 180ml",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/1/5/159605.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-BKR-003",
+    "productName": "Bánh Bông Lan Solite Cupcake Sữa Hộp 324g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/7/6/76509.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-PER-001",
+    "productName": "Kem Đánh Răng Colgate MaxFresh Cầu Vồng 100g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/4/6/462906_20261208075032.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-PER-002",
+    "productName": "Nước Rửa Tay Lifebuoy Chanh Khử Mùi Chai 450g",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/3/9/399881.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-PER-004",
+    "productName": "Bàn Chải Đánh Răng P/S Muối Đá Himalaya Trắng Răng",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/2/5/258083.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-HOM-001",
+    "productName": "Nước Rửa Chén Sunlight Thiên Nhiên Muối Khoáng & Lô Hội 3.5kg",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/3/3/333795.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-HOM-002",
+    "productName": "Nước Rửa Chén Sunlight Chanh Túi 4.5kg",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/_/4/_4_8_489713_20260904090029_20261118081046.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-SEA-002",
+    "productName": "Bánh Trung Thu Kinh Đô Sữa Dừa 1 Trứng 150g (Hết mùa)",
+    "imageUrl": "https://mmpro.vn/media/catalog/product/cache/74c1057f7991b4edb2bc7bdaa94de933/_/7/_7_1_71533_20260819071525_20261118082635.webp",
+    "source": "MM Mega Market VN (online.mmvietnam.com)",
+    "exactMatch": true,
+    "status": "Verified",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-DRK-001",
+    "productName": "Trà Sữa Trân Châu CSM 500ml",
+    "imageUrl": "https://images.unsplash.com/photo-1558857563-b371033873b8?auto=format&fit=crop&w=600&q=80",
+    "source": "Unsplash (Món pha chế nội bộ CSM, không có bao bì thương hiệu bên thứ 3)",
+    "exactMatch": true,
+    "status": "InHouseMenu",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-DRK-002",
+    "productName": "Cà Phê Sữa Đá Sài Gòn CSM 350ml",
+    "imageUrl": "https://images.unsplash.com/photo-1461023058943-07fcbe16d735?auto=format&fit=crop&w=600&q=80",
+    "source": "Unsplash (Món pha chế nội bộ CSM)",
+    "exactMatch": true,
+    "status": "InHouseMenu",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-DRK-003",
+    "productName": "Trà Đào Cam Sả Tươi CSM 500ml",
+    "imageUrl": "https://images.unsplash.com/photo-1556679343-c7306c1976bc?auto=format&fit=crop&w=600&q=80",
+    "source": "Unsplash (Món pha chế nội bộ CSM)",
+    "exactMatch": true,
+    "status": "InHouseMenu",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-DRK-004",
+    "productName": "Bạc Xỉu Đá CSM 350ml",
+    "imageUrl": "https://images.unsplash.com/photo-1517701550927-30cf4ba1dba5?auto=format&fit=crop&w=600&q=80",
+    "source": "Unsplash (Món pha chế nội bộ CSM)",
+    "exactMatch": true,
+    "status": "InHouseMenu",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-NDL-004",
+    "productName": "Cơm Nắm Onigiri Cá Hồi Mayo CSM 110g",
+    "imageUrl": "https://images.unsplash.com/photo-1579871494447-9811cf80d66c?auto=format&fit=crop&w=600&q=80",
+    "source": "Unsplash (Thực phẩm chế biến nội bộ CSM)",
+    "exactMatch": true,
+    "status": "InHouseMenu",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-NDL-005",
+    "productName": "Bánh Mì Sandwich Gà Xé Phô Mai CSM",
+    "imageUrl": "https://images.unsplash.com/photo-1528735602780-2552fd46c7af?auto=format&fit=crop&w=600&q=80",
+    "source": "Unsplash (Thực phẩm chế biến nội bộ CSM)",
+    "exactMatch": true,
+    "status": "InHouseMenu",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-NDL-006",
+    "productName": "Bánh Bao Xá Xíu Trứng Cút Nóng CSM",
+    "imageUrl": "https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=600&q=80",
+    "source": "Unsplash (Thực phẩm chế biến nội bộ CSM)",
+    "exactMatch": true,
+    "status": "InHouseMenu",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-BKR-002",
+    "productName": "Bánh Sừng Bò Croissant Bơ Pháp CSM 70g",
+    "imageUrl": "https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=600&q=80",
+    "source": "Unsplash (Bánh tươi nướng nội bộ CSM)",
+    "exactMatch": true,
+    "status": "InHouseMenu",
+    "verifiedAt": "2026-12-22"
+  },
+  {
+    "sku": "SKU-SEA-001",
+    "productName": "Hộp Quà Tết Thịnh Vượng CSM 2026",
+    "imageUrl": "https://images.unsplash.com/photo-1513885535751-8b9238bd345a?auto=format&fit=crop&w=600&q=80",
+    "source": "Unsplash (Hộp quà nội bộ CSM)",
+    "exactMatch": true,
+    "status": "InHouseMenu",
+    "verifiedAt": "2026-12-22"
+  }
+]

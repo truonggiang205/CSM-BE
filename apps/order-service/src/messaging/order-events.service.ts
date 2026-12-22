@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, LessThan, Repository } from 'typeorm';
+import { DataSource, IsNull, LessThan, LessThanOrEqual, Repository } from 'typeorm';
+import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { randomUUID } from 'crypto';
 import {
   EVENTS_EXCHANGE,
@@ -10,6 +11,7 @@ import {
   getRabbitConfig,
 } from '@csm/config';
 import { Order, OrderStatus } from '../entities/order.entity';
+import { OrderItem } from '../entities/order-item.entity';
 import { OutboxEvent, OutboxStatus } from '../entities/outbox-event.entity';
 
 export type OrderEventType = (typeof EVENT_TYPES)[keyof typeof EVENT_TYPES];
@@ -35,6 +37,8 @@ function toPositiveInt(value: unknown, fallback: number) {
 
 const SENT_RETENTION_DAYS = 7;
 const BATCH_SIZE = 50;
+/** Lâu hơn tổng thời gian chờ tối đa của các bước Saga sau khi lưu đơn */
+const CREATED_EVENT_HOLD_MS = 60_000;
 
 /**
  * Phát sự kiện đơn hàng theo mẫu Transactional Outbox:
@@ -119,25 +123,57 @@ export class OrderEventsService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /** Lưu đơn hàng + sự kiện trong CÙNG một transaction (hoặc cả hai, hoặc không gì cả) */
-  async saveOrderWithEvent(order: Order, eventType: OrderEventType, extra: { oldStatus?: OrderStatus | null } = {}) {
-    const saved = await this.dataSource.transaction(async (manager) => {
+  /**
+   * Lưu đơn mới + sự kiện order.created trong CÙNG một transaction. Sự kiện tạm giữ lại CREATED_EVENT_HOLD_MS
+   * vì các bước sau của Saga (voucher, trừ kho) có thể thất bại và xoá đơn; xong Saga thì gọi publishCreated.
+   * Service dừng giữa chừng thì hết thời gian giữ sự kiện vẫn được gửi.
+   */
+  async createOrder(order: Order): Promise<Order> {
+    return this.dataSource.transaction(async (manager) => {
       const savedOrder = await manager.save(Order, order);
-      await manager.save(OutboxEvent, this.buildEvent(eventType, savedOrder, buildOrderEventPayload(savedOrder, extra)));
+      const event = this.buildEvent(EVENT_TYPES.ORDER_CREATED, savedOrder, buildOrderEventPayload(savedOrder));
+      event.available_at = new Date(Date.now() + CREATED_EVENT_HOLD_MS);
+      await manager.save(OutboxEvent, event);
       return savedOrder;
     });
-    this.triggerFlush();
-    return saved;
   }
 
-  /** Ghi sự kiện cho đơn đã lưu sẵn (vd. đơn vừa tạo xong Saga). Lỗi chỉ ghi log, không làm hỏng luồng chính. */
-  async recordOrderEvent(order: Order, eventType: OrderEventType) {
+  /** Saga đặt hàng đã xong: cho gửi sự kiện order.created ngay. Lỗi ở đây chỉ làm sự kiện đi trễ, không mất. */
+  async publishCreated(orderId: string) {
     try {
-      await this.outboxRepository.save(this.buildEvent(eventType, order, buildOrderEventPayload(order)));
+      await this.outboxRepository.update(
+        { aggregate_id: orderId, event_type: EVENT_TYPES.ORDER_CREATED, status: OutboxStatus.PENDING },
+        { available_at: null },
+      );
       this.triggerFlush();
     } catch (err: any) {
-      this.logger.error(`Không ghi được sự kiện ${eventType} cho đơn ${order.id}: ${err?.message || err}`);
+      this.logger.warn(`Chưa mở được sự kiện tạo đơn ${orderId}: ${err?.message || err}`);
     }
+  }
+
+  /** Bù trừ Saga: xoá đơn chưa hoàn tất cùng sự kiện chưa gửi của nó */
+  async deleteOrder(orderId: string) {
+    await this.dataSource.transaction(async (manager) => {
+      await manager.delete(OutboxEvent, { aggregate_id: orderId, status: OutboxStatus.PENDING });
+      await manager.createQueryBuilder().delete().from(OrderItem).where('order_id = :orderId', { orderId }).execute();
+      await manager.delete(Order, orderId);
+    });
+  }
+
+  /**
+   * Chuyển trạng thái có điều kiện: chỉ ghi khi đơn vẫn còn ở `oldStatus`, kèm sự kiện trong cùng transaction.
+   * Trả về false nếu một yêu cầu khác đã đổi trạng thái trước.
+   */
+  async transitionOrder(order: Order, oldStatus: OrderStatus, changes: QueryDeepPartialEntity<Order>): Promise<boolean> {
+    const changed = await this.dataSource.transaction(async (manager) => {
+      const result = await manager.update(Order, { id: order.id, status: oldStatus }, changes);
+      if (!result.affected) return false;
+      const payload = buildOrderEventPayload({ ...order, ...changes } as Order, { oldStatus });
+      await manager.save(OutboxEvent, this.buildEvent(EVENT_TYPES.ORDER_STATUS_CHANGED, order, payload));
+      return true;
+    });
+    if (changed) this.triggerFlush();
+    return changed;
   }
 
   /** Gộp các lần gọi dồn dập thành một vòng flush, không chạy song song */
@@ -160,7 +196,10 @@ export class OrderEventsService implements OnModuleInit, OnModuleDestroy {
         const channel = this.channel;
         if (!channel) break;
         const batch = await this.outboxRepository.find({
-          where: { status: OutboxStatus.PENDING },
+          where: [
+            { status: OutboxStatus.PENDING, available_at: IsNull() },
+            { status: OutboxStatus.PENDING, available_at: LessThanOrEqual(new Date()) },
+          ],
           order: { created_at: 'ASC' },
           take: BATCH_SIZE,
         });

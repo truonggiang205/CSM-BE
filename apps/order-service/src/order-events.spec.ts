@@ -65,38 +65,62 @@ describe('Order events - Transactional Outbox + relay RabbitMQ', () => {
     );
   });
 
-  it('lưu đơn và sự kiện trong CÙNG một transaction', async () => {
-    const saved: any[] = [];
-    const manager = { save: jest.fn((target, entity) => (saved.push([target, entity]), Promise.resolve(entity))) };
+  function makeService(affected = 1) {
+    const manager = {
+      save: jest.fn((_target, entity) => Promise.resolve(entity)),
+      update: jest.fn().mockResolvedValue({ affected }),
+    };
     const dataSource = { transaction: jest.fn((fn) => fn(manager)) };
-    const repo = makeOutboxRepo();
-    const service = new OrderEventsService(repo as any, dataSource as any);
+    return { manager, dataSource, service: new OrderEventsService(makeOutboxRepo() as any, dataSource as any) };
+  }
 
-    const order = makeOrder({ status: OrderStatus.PAID });
-    const result = await service.saveOrderWithEvent(order, EVENT_TYPES.ORDER_STATUS_CHANGED, {
-      oldStatus: OrderStatus.CONFIRMED,
-    });
+  it('đơn mới và sự kiện order.created nằm trong CÙNG một transaction, sự kiện chờ Saga xong mới gửi', async () => {
+    const { manager, dataSource, service } = makeService();
+    await service.createOrder(makeOrder());
 
-    expect(result).toBe(order);
     expect(dataSource.transaction).toHaveBeenCalledTimes(1);
-    expect(saved[0][0]).toBe(Order);
-    expect(saved[1][0]).toBe(OutboxEvent);
-    expect(saved[1][1]).toEqual(
+    expect(manager.save.mock.calls[0][0]).toBe(Order);
+    const [target, event] = manager.save.mock.calls[1];
+    expect(target).toBe(OutboxEvent);
+    expect(event).toEqual(
       expect.objectContaining({
-        event_type: EVENT_TYPES.ORDER_STATUS_CHANGED,
+        event_type: EVENT_TYPES.ORDER_CREATED,
         aggregate_id: 'order-evt-01',
         status: OutboxStatus.PENDING,
       }),
     );
-    expect(saved[1][1].id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(event.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(event.available_at.getTime()).toBeGreaterThan(Date.now() + 30_000);
+  });
+
+  it('chuyển trạng thái chỉ ghi khi đơn còn ở trạng thái cũ, kèm sự kiện cùng transaction', async () => {
+    const { manager, dataSource, service } = makeService();
+    const ok = await service.transitionOrder(makeOrder(), OrderStatus.CONFIRMED, { status: OrderStatus.PAID });
+
+    expect(ok).toBe(true);
+    expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+    expect(manager.update).toHaveBeenCalledWith(
+      Order,
+      { id: 'order-evt-01', status: OrderStatus.CONFIRMED },
+      { status: OrderStatus.PAID },
+    );
+    expect(manager.save.mock.calls[0][1].payload).toEqual(
+      expect.objectContaining({ status: OrderStatus.PAID, oldStatus: OrderStatus.CONFIRMED }),
+    );
+  });
+
+  it('đơn đã bị đổi trạng thái ở nơi khác thì trả về false và không ghi sự kiện', async () => {
+    const { manager, service } = makeService(0);
+    await expect(
+      service.transitionOrder(makeOrder(), OrderStatus.CONFIRMED, { status: OrderStatus.PAID }),
+    ).resolves.toBe(false);
+    expect(manager.save).not.toHaveBeenCalled();
   });
 
   it('transaction lỗi thì không có gì được lưu (lỗi ném ra cho controller)', async () => {
     const dataSource = { transaction: jest.fn(() => Promise.reject(new Error('deadlock'))) };
     const service = new OrderEventsService(makeOutboxRepo() as any, dataSource as any);
-    await expect(service.saveOrderWithEvent(makeOrder(), EVENT_TYPES.ORDER_STATUS_CHANGED)).rejects.toThrow(
-      'deadlock',
-    );
+    await expect(service.createOrder(makeOrder())).rejects.toThrow('deadlock');
   });
 
   it('chưa kết nối RabbitMQ thì sự kiện nằm lại trong outbox', async () => {
@@ -142,23 +166,23 @@ describe('Order events - Transactional Outbox + relay RabbitMQ', () => {
     expect(repo.rows[1].attempts).toBe(0);
   });
 
-  it('ghi sự kiện order.created lỗi chỉ log, không làm hỏng đặt hàng', async () => {
+  it('mở sự kiện order.created lỗi chỉ log, không làm hỏng đặt hàng', async () => {
     const repo = makeOutboxRepo();
-    repo.save.mockRejectedValueOnce(new Error('DB lỗi'));
+    repo.update.mockRejectedValueOnce(new Error('DB lỗi'));
     const service = new OrderEventsService(repo as any, {} as any);
-    await expect(service.recordOrderEvent(makeOrder(), EVENT_TYPES.ORDER_CREATED)).resolves.toBeUndefined();
+    await expect(service.publishCreated('order-evt-01')).resolves.toBeUndefined();
   });
 });
 
 describe('OrderController dùng outbox khi đổi trạng thái', () => {
-  it('đổi trạng thái thì lưu qua saveOrderWithEvent kèm trạng thái cũ', async () => {
+  it('đổi trạng thái thì ghi có điều kiện theo trạng thái cũ', async () => {
     const order = makeOrder({ status: OrderStatus.CONFIRMED });
     const orderRepository = {
       findOne: jest.fn().mockResolvedValue({ ...order }),
       save: jest.fn(),
     };
     const orderEvents = {
-      saveOrderWithEvent: jest.fn((o) => Promise.resolve(o)),
+      transitionOrder: jest.fn().mockResolvedValue(true),
     };
     const controller = new OrderController(
       orderRepository as any,
@@ -173,10 +197,10 @@ describe('OrderController dùng outbox khi đổi trạng thái', () => {
 
     expect(result.status).toBe(OrderStatus.PAID);
     expect(orderRepository.save).not.toHaveBeenCalled();
-    expect(orderEvents.saveOrderWithEvent).toHaveBeenCalledWith(
-      expect.objectContaining({ id: order.id, status: OrderStatus.PAID }),
-      EVENT_TYPES.ORDER_STATUS_CHANGED,
-      { oldStatus: OrderStatus.CONFIRMED },
+    expect(orderEvents.transitionOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ id: order.id }),
+      OrderStatus.CONFIRMED,
+      expect.objectContaining({ status: OrderStatus.PAID, paid_at: expect.any(Date) }),
     );
   });
 
