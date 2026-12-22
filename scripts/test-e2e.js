@@ -44,10 +44,26 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 const BASE_URL = process.env.TEST_API_URL || 'http://localhost:8000/api/v1';
 const PAYMENT_SIMULATION_SECRET = process.env.PAYMENT_SIMULATION_SECRET;
 const SEED_PASSWORD = process.env.SEED_PASSWORD;
-if (!PAYMENT_SIMULATION_SECRET || !SEED_PASSWORD) {
-  console.error('❌ Thiếu biến môi trường bắt buộc: PAYMENT_SIMULATION_SECRET hoặc SEED_PASSWORD');
+const INTERNAL_SECRET = process.env.INTERNAL_SECRET;
+// API giữ / nhả / trừ kho là API nội bộ, Gateway chặn 403 nên test gọi thẳng inventory-service như order-service
+const INVENTORY_SERVICE_URL = process.env.TEST_INVENTORY_URL || 'http://localhost:3003';
+const INTERNAL_HEADERS = { 'x-internal-secret': INTERNAL_SECRET };
+if (!PAYMENT_SIMULATION_SECRET || !SEED_PASSWORD || !INTERNAL_SECRET) {
+  console.error('❌ Thiếu biến môi trường bắt buộc: PAYMENT_SIMULATION_SECRET, SEED_PASSWORD hoặc INTERNAL_SECRET');
   process.exit(1);
 }
+// Ảnh PNG 1x1 hợp lệ dùng cho các ca tải ảnh
+const SAMPLE_PNG = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
+  0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+  0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+  0x42, 0x60, 0x82,
+]);
 const shouldCleanup = process.argv.includes('--cleanup') || process.env.TEST_CLEANUP === 'true';
 
 // Helper che giấu JWT và mật khẩu nhạy cảm
@@ -630,22 +646,22 @@ async function runSuite() {
     async () => {
       const dupRefId = 'race-order-' + Date.now();
       const req1 = axios.post(
-        `${BASE_URL}/inventory/reserve-stock`,
+        `${INVENTORY_SERVICE_URL}/inventory/reserve-stock`,
         {
           branchId,
           referenceId: dupRefId,
           items: [{ productId, quantity: 2 }],
         },
-        { headers: { Authorization: `Bearer ${adminAccessToken}` } }
+        { headers: INTERNAL_HEADERS }
       );
       const req2 = axios.post(
-        `${BASE_URL}/inventory/reserve-stock`,
+        `${INVENTORY_SERVICE_URL}/inventory/reserve-stock`,
         {
           branchId,
           referenceId: dupRefId,
           items: [{ productId, quantity: 2 }],
         },
-        { headers: { Authorization: `Bearer ${adminAccessToken}` } }
+        { headers: INTERNAL_HEADERS }
       );
       const [res1, res2] = await Promise.all([req1, req2]);
       return {
@@ -659,6 +675,17 @@ async function runSuite() {
   );
 
   await testCase(
+    '4.1b API giữ kho nội bộ bị Gateway chặn kể cả với ADMIN -> 403 Forbidden',
+    { expectedStatus: 403 },
+    async () =>
+      axios.post(
+        `${BASE_URL}/inventory/reserve-stock`,
+        { branchId, referenceId: 'blocked-' + Date.now(), items: [{ productId, quantity: 1 }] },
+        { headers: { Authorization: `Bearer ${adminAccessToken}` } },
+      ),
+  );
+
+  await testCase(
     '4.2 Concurrency kho: 5 request reserve-stock đồng thời với referenceId khác nhau đều thành công',
     {
       expectedStatus: 200,
@@ -667,13 +694,13 @@ async function runSuite() {
     async () => {
       const concurrentRequests = Array.from({ length: 5 }).map((_, idx) =>
         axios.post(
-          `${BASE_URL}/inventory/reserve-stock`,
+          `${INVENTORY_SERVICE_URL}/inventory/reserve-stock`,
           {
             branchId,
             referenceId: `concurrency-ref-${Date.now()}-${idx}`,
             items: [{ productId, quantity: 1 }],
           },
-          { headers: { Authorization: `Bearer ${adminAccessToken}` } }
+          { headers: INTERNAL_HEADERS }
         )
       );
       const responses = await Promise.all(concurrentRequests);
@@ -813,13 +840,35 @@ async function runSuite() {
     }
   );
 
-  // 5.2 Tạo Đơn Hàng 1 (COD, số lượng 3) -> Khởi tạo ở trạng thái PENDING
+  let stockBeforeOrder1 = null;
+  await testCase(
+    '5.2 [Trước khi đặt] Ghi lại tồn kho br-01, còn ít nhất 3 đơn vị bán được',
+    {
+      expectedStatus: 200,
+      assertFn: (d) => d.available >= 3,
+    },
+    async () => {
+      const res = await axios.get(`${BASE_URL}/inventory/product/${productId}`);
+      stockBeforeOrder1 = res.data.find((b) => b.branch_id === branchId);
+      return {
+        status: 200,
+        data: {
+          branch: branchId,
+          quantity: stockBeforeOrder1.quantity,
+          reserved_quantity: stockBeforeOrder1.reserved_quantity,
+          available: stockBeforeOrder1.available,
+        },
+      };
+    }
+  );
+
+  // 5.3 Tạo Đơn Hàng 1 (COD, số lượng 3) -> Shop nhận ngay, trạng thái CONFIRMED
   let order1Id = '';
   await testCase(
-    '5.2 Tạo Đơn Hàng 1 (COD, số lượng 3) -> Khởi tạo ở trạng thái PENDING',
+    '5.3 Tạo Đơn Hàng 1 (COD, số lượng 3) -> Shop nhận ngay, trạng thái CONFIRMED',
     {
       expectedStatus: 201,
-      assertFn: (d) => !!d.orderId && d.status === 'PENDING',
+      assertFn: (d) => !!d.orderId && d.status === 'CONFIRMED',
     },
     async () => {
       const res = await axios.post(
@@ -837,30 +886,8 @@ async function runSuite() {
     }
   );
 
-  let stockBeforeConfirm = null;
   await testCase(
-    '5.3 [Trước duyệt] Tồn kho br-01 khi Đơn 1 đang PENDING (reserved_quantity tăng 3 đơn vị)',
-    {
-      expectedStatus: 200,
-      assertFn: (d) => d.reserved_quantity >= 3,
-    },
-    async () => {
-      const res = await axios.get(`${BASE_URL}/inventory/product/${productId}`);
-      stockBeforeConfirm = res.data.find((b) => b.branch_id === branchId);
-      return {
-        status: 200,
-        data: {
-          branch: branchId,
-          quantity: stockBeforeConfirm.quantity,
-          reserved_quantity: stockBeforeConfirm.reserved_quantity,
-          available: stockBeforeConfirm.available,
-        },
-      };
-    }
-  );
-
-  await testCase(
-    '5.4 ADMIN duyệt Đơn 1: PENDING -> CONFIRMED (kích hoạt confirm-deduct)',
+    '5.4 ADMIN gửi lại CONFIRMED cho Đơn 1 -> 200 OK, không trừ kho lần hai (kiểm ở 5.5)',
     {
       expectedStatus: 200,
       assertFn: (d) => d.status === 'CONFIRMED',
@@ -874,25 +901,25 @@ async function runSuite() {
     }
   );
 
-  let stockAfterConfirm = null;
+  let stockAfterOrder1 = null;
   await testCase(
-    '5.5 [Sau duyệt] Tồn kho br-01 sau khi CONFIRMED (quantity giảm 3, reserved_quantity giải phóng)',
+    '5.5 [Sau khi đặt] Tồn kho br-01 giảm đúng 3, không còn hàng giữ chỗ của Đơn 1',
     {
       expectedStatus: 200,
-      assertFn: (d) => d.so_luong_thuc_tru === 3,
+      assertFn: (d) => d.so_luong_thuc_tru === 3 && d.reserved_sau === d.reserved_truoc,
     },
     async () => {
       const res = await axios.get(`${BASE_URL}/inventory/product/${productId}`);
-      stockAfterConfirm = res.data.find((b) => b.branch_id === branchId);
+      stockAfterOrder1 = res.data.find((b) => b.branch_id === branchId);
       return {
         status: 200,
         data: {
           branch: branchId,
-          quantity_truoc: stockBeforeConfirm.quantity,
-          quantity_sau: stockAfterConfirm.quantity,
-          reserved_truoc: stockBeforeConfirm.reserved_quantity,
-          reserved_sau: stockAfterConfirm.reserved_quantity,
-          so_luong_thuc_tru: stockBeforeConfirm.quantity - stockAfterConfirm.quantity,
+          quantity_truoc: stockBeforeOrder1.quantity,
+          quantity_sau: stockAfterOrder1.quantity,
+          reserved_truoc: stockBeforeOrder1.reserved_quantity,
+          reserved_sau: stockAfterOrder1.reserved_quantity,
+          so_luong_thuc_tru: stockBeforeOrder1.quantity - stockAfterOrder1.quantity,
         },
       };
     }
@@ -957,19 +984,49 @@ async function runSuite() {
     }
   );
 
-  // 5.7c State machine: PAID -> SHIPPED (bởi ADMIN) -> 200 OK
+  // 5.7c PAID -> DELIVERING -> SHIPPED, mỗi bước bắt buộc có ảnh minh chứng
+  const setOrder1Status = (status) =>
+    axios.patch(
+      `${BASE_URL}/orders/${order1Id}/status`,
+      { status },
+      { headers: { Authorization: `Bearer ${adminAccessToken}` } }
+    );
+  const uploadOrder1Proof = (stage) => {
+    const fd = new FormData();
+    fd.append('stage', stage);
+    fd.append('images', new Blob([SAMPLE_PNG], { type: 'image/png' }), 'proof.png');
+    return axios.post(`${BASE_URL}/orders/${order1Id}/proof`, fd, {
+      headers: { Authorization: `Bearer ${adminAccessToken}` },
+    });
+  };
+
   await testCase(
-    '5.7c State machine: PAID -> SHIPPED bởi ADMIN -> Thành công 200 OK',
-    {
-      expectedStatus: 200,
-      assertFn: (d) => d.status === 'SHIPPED',
-    },
+    '5.7c1 State machine: PAID -> SHIPPED bỏ qua bước Đang giao -> Từ chối 400 Bad Request',
+    { expectedStatus: 400, assertFn: (d) => d.statusCode === 400 },
+    () => setOrder1Status('SHIPPED')
+  );
+
+  await testCase(
+    '5.7c2 PAID -> DELIVERING khi chưa có ảnh đóng gói -> Từ chối 400 Bad Request',
+    { expectedStatus: 400, assertFn: (d) => d.statusCode === 400 },
+    () => setOrder1Status('DELIVERING')
+  );
+
+  await testCase(
+    '5.7c3 Có ảnh đóng gói: PAID -> DELIVERING -> Thành công 200 OK',
+    { expectedStatus: 200, assertFn: (d) => d.status === 'DELIVERING' },
     async () => {
-      return await axios.patch(
-        `${BASE_URL}/orders/${order1Id}/status`,
-        { status: 'SHIPPED' },
-        { headers: { Authorization: `Bearer ${adminAccessToken}` } }
-      );
+      await uploadOrder1Proof('PACKING');
+      return await setOrder1Status('DELIVERING');
+    }
+  );
+
+  await testCase(
+    '5.7c4 Có ảnh giao hàng: DELIVERING -> SHIPPED -> Thành công 200 OK',
+    { expectedStatus: 200, assertFn: (d) => d.status === 'SHIPPED' },
+    async () => {
+      await uploadOrder1Proof('DELIVERY');
+      return await setOrder1Status('SHIPPED');
     }
   );
 
@@ -990,7 +1047,7 @@ async function runSuite() {
   );
 
   await testCase(
-    '5.8 CUSTOMER cố huỷ đơn khi đã qua PENDING -> Bị từ chối 403 Forbidden',
+    '5.8 CUSTOMER cố huỷ đơn đã giao -> Bị từ chối 403 Forbidden',
     {
       expectedStatus: 403,
       assertFn: (d) => d.statusCode === 403,
@@ -1006,7 +1063,7 @@ async function runSuite() {
 
   let order2Id = '';
   await testCase(
-    '5.9 Tạo Đơn Hàng 2 (COD, số lượng 5) để thử nghiệm huỷ đơn PENDING',
+    '5.9 Tạo Đơn Hàng 2 (MOMO, số lượng 5) -> PENDING chờ thanh toán, để thử nghiệm huỷ đơn',
     {
       expectedStatus: 201,
       assertFn: (d) => !!d.orderId && d.status === 'PENDING',
@@ -1018,7 +1075,7 @@ async function runSuite() {
           branchId,
           items: [{ productId, quantity: 5 }],
           shippingAddress: '456 Hai Bà Trưng, Q1',
-          paymentMethod: 'COD',
+          paymentMethod: 'MOMO',
         },
         { headers: { Authorization: `Bearer ${customerAccessToken}` } }
       );
@@ -1142,26 +1199,26 @@ async function runSuite() {
       const beforeStock = beforeStockRes.data.find((b) => b.branch_id === branchId);
 
       await axios.post(
-        `${BASE_URL}/inventory/reserve-stock`,
+        `${INVENTORY_SERVICE_URL}/inventory/reserve-stock`,
         {
           branchId,
           referenceId: simRefId,
           items: [{ productId, quantity: 10 }],
         },
-        { headers: { Authorization: `Bearer ${adminAccessToken}` } }
+        { headers: INTERNAL_HEADERS }
       );
 
       const duringStockRes = await axios.get(`${BASE_URL}/inventory/product/${productId}`);
       const duringStock = duringStockRes.data.find((b) => b.branch_id === branchId);
 
       await axios.post(
-        `${BASE_URL}/inventory/release-stock`,
+        `${INVENTORY_SERVICE_URL}/inventory/release-stock`,
         {
           branchId,
           referenceId: simRefId,
           items: [{ productId, quantity: 10 }],
         },
-        { headers: { Authorization: `Bearer ${adminAccessToken}` } }
+        { headers: INTERNAL_HEADERS }
       );
 
       const afterStockRes = await axios.get(`${BASE_URL}/inventory/product/${productId}`);
@@ -1180,10 +1237,10 @@ async function runSuite() {
     }
   );
 
-  // 5.15a State machine: BRANCH_MANAGER cập nhật status chi nhánh của mình PENDING -> CONFIRMED -> OK 200
+  // 5.15a Đơn COD đã CONFIRMED khi tạo; quản lý gửi lại CONFIRMED vẫn được chấp nhận
   let managerUpdateOrderId = '';
   await testCase(
-    '5.15a State machine: BRANCH_MANAGER br-01 cập nhật đơn PENDING -> CONFIRMED -> Thành công 200 OK',
+    '5.15a BRANCH_MANAGER br-01 xác nhận đơn COD của chi nhánh mình (đã CONFIRMED sẵn) -> 200 OK',
     {
       expectedStatus: 200,
       assertFn: (d) => d.status === 'CONFIRMED',
@@ -1232,10 +1289,10 @@ async function runSuite() {
 
   let csmOrderCodId = '';
   await testCase(
-    'CSM-29 [1.0]: Tạo đơn hàng COD mới cho khách hàng để kiểm thử truy vấn độc lập (status ban đầu: PENDING)',
+    'CSM-29 [1.0]: Tạo đơn hàng COD mới cho khách hàng để kiểm thử truy vấn độc lập (status ban đầu: CONFIRMED)',
     {
       expectedStatus: 201,
-      assertFn: (d) => !!d.orderId && d.status === 'PENDING',
+      assertFn: (d) => !!d.orderId && d.status === 'CONFIRMED',
     },
     async () => {
       const res = await axios.post(
@@ -1279,6 +1336,16 @@ async function runSuite() {
       assertFn: (d) => Array.isArray(d.items) && d.items.length >= 1 && d.items.every((o) => o.status === 'PENDING'),
     },
     async () => {
+      await axios.post(
+        `${BASE_URL}/orders`,
+        {
+          branchId,
+          items: [{ productId, quantity: 1 }],
+          shippingAddress: '99 CSM-29 Test Street',
+          paymentMethod: 'MOMO',
+        },
+        { headers: { Authorization: `Bearer ${customerAccessToken}` } }
+      );
       return await axios.get(`${BASE_URL}/orders/my?status=PENDING`, {
         headers: { Authorization: `Bearer ${customerAccessToken}` },
       });
@@ -1286,7 +1353,7 @@ async function runSuite() {
   );
 
   await testCase(
-    'CSM-29 [1.1c]: ADMIN xác nhận đơn hàng COD của CSM-29: PENDING -> CONFIRMED (xác nhận trạng thái rõ ràng)',
+    'CSM-29 [1.1c]: ADMIN gửi lại CONFIRMED cho đơn COD của CSM-29 -> 200 OK',
     {
       expectedStatus: 200,
       assertFn: (d) => d.status === 'CONFIRMED',
@@ -1467,7 +1534,7 @@ async function runSuite() {
     '5. (Khoá chi nhánh [5.1]): Tạo đơn hàng tại chi nhánh khác (br-02) bằng token CUSTOMER',
     {
       expectedStatus: 201,
-      assertFn: (d) => !!d.orderId && d.status === 'PENDING',
+      assertFn: (d) => !!d.orderId && d.status === 'CONFIRMED',
     },
     async () => {
       const res = await axios.post(
@@ -1754,7 +1821,7 @@ async function runSuite() {
     'Giai đoạn 2 [2.6a]: Tạo đơn hàng COD để kiểm thử bảo mật',
     {
       expectedStatus: 201,
-      assertFn: (d) => !!d.orderId && d.status === 'PENDING',
+      assertFn: (d) => !!d.orderId && d.status === 'CONFIRMED',
     },
     async () => {
       const res = await axios.post(
@@ -2217,18 +2284,7 @@ async function runSuite() {
     },
     async () => {
       const fd = new FormData();
-      const samplePng = Buffer.from([
-        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-        0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-        0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
-        0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
-        0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
-        0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
-        0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
-        0x42, 0x60, 0x82,
-      ]);
-      fd.append('image', new Blob([samplePng], { type: 'image/png' }), 'sample-product.png');
+      fd.append('image', new Blob([SAMPLE_PNG], { type: 'image/png' }), 'sample-product.png');
       return await axios.post(`${BASE_URL}/products/${productId}/image`, fd, {
         headers: { Authorization: `Bearer ${adminAccessToken}` },
       });

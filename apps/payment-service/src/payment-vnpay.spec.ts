@@ -1,6 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { HttpException } from '@nestjs/common';
 import axios from 'axios';
+import { PaymentLedgerService } from './payment-ledger.service';
+import { ledgerProviders } from './testing/fake-payment-repository';
 import { PaymentController } from './payment.controller';
 import { buildSignData, signVnpay } from './vnpay';
 
@@ -40,6 +42,8 @@ function mockRes() {
 
 describe('PaymentController - cổng VNPay sandbox', () => {
   let controller: PaymentController;
+  let ledger: PaymentLedgerService;
+  let payments: any[];
 
   beforeEach(async () => {
     process.env.PAYMENT_SIMULATION = 'true';
@@ -52,8 +56,12 @@ describe('PaymentController - cổng VNPay sandbox', () => {
     process.env.VNPAY_HASH_SECRET = SECRET;
     delete process.env.VNPAY_PAY_URL;
 
-    const module: TestingModule = await Test.createTestingModule({ controllers: [PaymentController] }).compile();
+    const module: TestingModule = await Test.createTestingModule({
+      controllers: [PaymentController],
+      providers: ledgerProviders((payments = [])),
+    }).compile();
     controller = module.get(PaymentController);
+    ledger = module.get(PaymentLedgerService);
     jest.resetAllMocks();
   });
 
@@ -101,16 +109,15 @@ describe('PaymentController - cổng VNPay sandbox', () => {
   });
 
   describe('GET /payments/vnpay/return', () => {
-    it('Chữ ký hợp lệ + mã 00: chuyển đơn PENDING -> CONFIRMED -> PAID rồi về trang đơn với payment=success', async () => {
+    it('Chữ ký hợp lệ + mã 00: chuyển đơn PENDING -> PAID rồi về trang đơn với payment=success', async () => {
       mockedAxios.get.mockResolvedValue({ data: pendingOrder });
       mockedAxios.patch.mockResolvedValue({ data: { ...pendingOrder, status: 'PAID' } });
       const res = mockRes();
 
       await controller.vnpayReturn(vnpReturn(), res);
 
-      expect(mockedAxios.patch).toHaveBeenCalledTimes(2);
-      expect(mockedAxios.patch.mock.calls[0][1]).toEqual({ status: 'CONFIRMED' });
-      expect(mockedAxios.patch.mock.calls[1][1]).toEqual({ status: 'PAID' });
+      expect(mockedAxios.patch).toHaveBeenCalledTimes(1);
+      expect(mockedAxios.patch.mock.calls[0][1]).toEqual({ status: 'PAID' });
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.html).toContain(`https://demo.example/orders/${ORDER_ID}?payment=success`);
     });
@@ -153,17 +160,58 @@ describe('PaymentController - cổng VNPay sandbox', () => {
       expect((await controller.vnpayIpn(vnpReturn())).RspCode).toBe('04');
     });
 
-    it('02 khi đơn đã thanh toán (IPN gửi lại nhiều lần không ghi nhận 2 lần)', async () => {
-      mockedAxios.get.mockResolvedValue({ data: { ...pendingOrder, status: 'PAID' } });
+    it('02 khi giao dịch đã ghi nhận (IPN gửi lại nhiều lần không ghi nhận 2 lần)', async () => {
+      mockedAxios.get.mockResolvedValue({ data: pendingOrder });
+      mockedAxios.patch.mockResolvedValue({ data: {} });
+      expect((await controller.vnpayIpn(vnpReturn())).RspCode).toBe('00');
       expect((await controller.vnpayIpn(vnpReturn())).RspCode).toBe('02');
+      expect(mockedAxios.patch).toHaveBeenCalledTimes(1);
+      expect(payments).toHaveLength(1);
+    });
+
+    it('Khách trả tiền cho đơn đã huỷ: ghi sổ REFUND_REQUIRED, không đổi đơn', async () => {
+      mockedAxios.get.mockResolvedValue({ data: { ...pendingOrder, status: 'CANCELLED' } });
+      expect((await controller.vnpayIpn(vnpReturn())).RspCode).toBe('00');
+      expect(payments[0]).toMatchObject({ status: 'REFUND_REQUIRED', provider_transaction_no: '14790000' });
       expect(mockedAxios.patch).not.toHaveBeenCalled();
+    });
+
+    it('Đơn bị huỷ đúng lúc ghi nhận (409): chuyển sang REFUND_REQUIRED', async () => {
+      mockedAxios.get
+        .mockResolvedValueOnce({ data: pendingOrder })
+        .mockResolvedValueOnce({ data: pendingOrder })
+        .mockResolvedValueOnce({ data: { ...pendingOrder, status: 'CANCELLED' } });
+      mockedAxios.patch.mockRejectedValueOnce({ response: { status: 409 } });
+      expect((await controller.vnpayIpn(vnpReturn())).RspCode).toBe('00');
+      expect(payments[0].status).toBe('REFUND_REQUIRED');
+    });
+
+    it('Order-service lỗi: trả 99, giữ RECEIVED, job đối soát hoàn tất sau', async () => {
+      mockedAxios.get.mockResolvedValue({ data: pendingOrder });
+      mockedAxios.patch.mockRejectedValueOnce(new Error('ECONNREFUSED')).mockResolvedValueOnce({ data: {} });
+      expect((await controller.vnpayIpn(vnpReturn())).RspCode).toBe('99');
+      expect(payments[0].status).toBe('RECEIVED');
+
+      await expect(ledger.reconcile(new Date(Date.now() + 60_000))).resolves.toBe(1);
+      expect(payments[0].status).toBe('COMPLETED');
+    });
+
+    it('Hai giao dịch cùng trả một đơn: giao dịch thứ hai phải hoàn tiền', async () => {
+      mockedAxios.get.mockResolvedValue({ data: pendingOrder });
+      mockedAxios.patch.mockResolvedValue({ data: {} });
+      await controller.vnpayIpn(vnpReturn());
+      mockedAxios.get.mockResolvedValue({ data: { ...pendingOrder, status: 'PAID' } });
+      await controller.vnpayIpn(vnpReturn({ vnp_TxnRef: `${ORDER_ID}-100000002`, vnp_TransactionNo: '14790001' }));
+      expect(payments.map((p) => p.status)).toEqual(['COMPLETED', 'REFUND_REQUIRED']);
     });
 
     it('00 và chuyển đơn sang PAID khi thanh toán thành công', async () => {
       mockedAxios.get.mockResolvedValue({ data: pendingOrder });
       mockedAxios.patch.mockResolvedValue({ data: { ...pendingOrder, status: 'PAID' } });
       expect(await controller.vnpayIpn(vnpReturn())).toEqual({ RspCode: '00', Message: 'Confirm Success' });
-      expect(mockedAxios.patch).toHaveBeenCalledTimes(2);
+      expect(mockedAxios.patch).toHaveBeenCalledTimes(1);
+      expect(payments[0]).toMatchObject({ status: 'COMPLETED', provider_transaction_no: '14790000', amount: 125000 });
+      expect(payments[0].raw_response).not.toHaveProperty('vnp_SecureHash');
     });
 
     it('00 nhưng không đổi trạng thái khi giao dịch thất bại', async () => {
@@ -171,5 +219,52 @@ describe('PaymentController - cổng VNPay sandbox', () => {
       expect((await controller.vnpayIpn(vnpReturn({ vnp_ResponseCode: '24', vnp_TransactionStatus: '02' }))).RspCode).toBe('00');
       expect(mockedAxios.patch).not.toHaveBeenCalled();
     });
+  });
+
+  describe('Sổ giao dịch cho nhân sự', () => {
+    const req = (role: string, branch = '') => ({ headers: { 'x-user-role': role, 'x-branch-id': branch, 'x-user-email': 'a@csm.vn' } }) as any;
+
+    beforeEach(() => {
+      payments.push({ id: 'p1', order_id: ORDER_ID, branch_id: 'br-01', status: 'REFUND_REQUIRED' });
+    });
+
+    it('Khách không xem được; quản lý chỉ thấy chi nhánh mình', async () => {
+      await expect(controller.getTransactions(req('CUSTOMER'))).rejects.toMatchObject({ status: 403 });
+      await expect(controller.getTransactions(req('BRANCH_MANAGER'))).rejects.toMatchObject({ status: 403 });
+      await expect(controller.getTransactions(req('BRANCH_MANAGER', 'br-02'))).resolves.toHaveLength(0);
+      await expect(controller.getTransactions(req('BRANCH_MANAGER', 'br-01'))).resolves.toHaveLength(1);
+      await expect(controller.getTransactions(req('ADMIN'))).resolves.toHaveLength(1);
+    });
+
+    it('Xác nhận hoàn tiền: nhân viên và quản lý chi nhánh khác bị chặn, xác nhận hai lần trả 409', async () => {
+      await expect(controller.confirmRefund('p1', req('STAFF', 'br-01'))).rejects.toMatchObject({ status: 403 });
+      await expect(controller.confirmRefund('p1', req('BRANCH_MANAGER', 'br-02'))).rejects.toMatchObject({ status: 404 });
+      await expect(controller.confirmRefund('p1', req('BRANCH_MANAGER', 'br-01'))).resolves.toMatchObject({ success: true });
+      expect(payments[0]).toMatchObject({ status: 'REFUNDED', refunded_by: 'a@csm.vn' });
+      await expect(controller.confirmRefund('p1', req('ADMIN'))).rejects.toMatchObject({ status: 409 });
+    });
+
+    it('refund-required chỉ nhận gọi nội bộ', async () => {
+      await expect(controller.requireRefund(req('ADMIN'), { orderId: ORDER_ID })).rejects.toMatchObject({ status: 403 });
+    });
+  });
+
+  it('Link VNPay hết hạn cùng lúc đơn bị tự huỷ; đơn quá hạn không tạo được link', async () => {
+    const internal: any = { headers: { 'x-internal-secret': 'test-internal-secret' } };
+    const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    const respond = (createdAt: string) =>
+      mockedAxios.get.mockImplementation((url: string) =>
+        Promise.resolve({ data: url.endsWith('/settings') ? { paymentTimeoutMinutes: 30 } : { ...pendingOrder, created_at: createdAt } }),
+      );
+    const parse = (v: string) =>
+      Date.UTC(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6, 8), +v.slice(8, 10), +v.slice(10, 12), +v.slice(12, 14));
+
+    respond(minutesAgo(10.5));
+    const result: any = await controller.createPayment({ orderId: ORDER_ID, amount: 0, method: 'ATM' }, internal);
+    const q = new URL(result.paymentUrl).searchParams;
+    expect((parse(q.get('vnp_ExpireDate')!) - parse(q.get('vnp_CreateDate')!)) / 60_000).toBe(19);
+
+    respond(minutesAgo(31));
+    await expect(controller.createPayment({ orderId: ORDER_ID, amount: 0, method: 'ATM' }, internal)).rejects.toThrow('quá hạn');
   });
 });

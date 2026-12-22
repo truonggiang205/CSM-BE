@@ -34,6 +34,41 @@ jobs:
             jest-report.txt
             coverage/
 
+  integration-test:
+    name: Test tích hợp với MySQL 8
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-only"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Bán vượt tồn, gửi lặp, tranh chấp thanh toán/huỷ, migration
+        run: npm run test:integration
+        env:
+          TEST_MYSQL_URL: mysql://root:ci-only@127.0.0.1:3306
+
+  dependency-audit:
+    name: npm audit (thư viện chạy production)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm audit --omit=dev --audit-level=high
+
   secret-scan:
     name: Gitleaks secret scan
     runs-on: ubuntu-latest

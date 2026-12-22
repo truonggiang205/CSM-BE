@@ -4,10 +4,12 @@ import {
   BadRequestException,
   NotFoundException,
   ConflictException,
+  Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, LessThanOrEqual, MoreThanOrEqual, DataSource } from 'typeorm';
+import { Repository, IsNull, LessThanOrEqual, MoreThanOrEqual, DataSource } from 'typeorm';
 import axios from 'axios';
+import { randomBytes, randomInt } from 'crypto';
 import { Voucher, DiscountType } from './entities/voucher.entity';
 import { VoucherUsage, UsageStatus } from './entities/voucher-usage.entity';
 import { CreateVoucherDto } from './dto/create-voucher.dto';
@@ -23,8 +25,20 @@ import { UpdateComboDto } from './dto/update-combo.dto';
 import { SpinHistory } from './entities/spin-history.entity';
 import { FlashSalePurchase, FlashSalePurchaseStatus } from './entities/flash-sale-purchase.entity';
 
+/** Mã trúng Vòng Quay dùng được trong bao nhiêu ngày */
+const SPIN_VOUCHER_VALID_DAYS = 30;
+
+/** Mã có chủ: chỉ tài khoản được cấp mới dùng được */
+function assertVoucherOwner(voucher: Voucher, userId?: string) {
+  if (voucher.owner_user_id && voucher.owner_user_id !== userId?.trim()) {
+    throw new BadRequestException(`Mã giảm giá '${voucher.code}' không thuộc tài khoản của bạn.`);
+  }
+}
+
 @Injectable()
 export class DiscountService implements OnModuleInit {
+  private readonly logger = new Logger(DiscountService.name);
+
   constructor(
     @InjectRepository(Voucher)
     private readonly voucherRepo: Repository<Voucher>,
@@ -44,6 +58,8 @@ export class DiscountService implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
+    // Dữ liệu khuyến mãi mẫu chỉ để chạy thử; trên VPS tắt để không tự tạo lại sau khi dọn dữ liệu
+    if (process.env.SEED_SAMPLE_PROMOTIONS === 'false') return;
     try {
       const count = await this.voucherRepo.count();
       if (count === 0) {
@@ -117,7 +133,7 @@ export class DiscountService implements OnModuleInit {
               discount_type: FlashSaleDiscountType.PERCENT,
               discount_value: 24,
               quantity_limit: 100,
-              sold_count: 38,
+              sold_count: 0,
               max_per_user: 2,
             }),
             this.itemRepo.create({
@@ -129,7 +145,7 @@ export class DiscountService implements OnModuleInit {
               discount_type: FlashSaleDiscountType.PERCENT,
               discount_value: 22,
               quantity_limit: 80,
-              sold_count: 42,
+              sold_count: 0,
               max_per_user: 2,
             }),
             this.itemRepo.create({
@@ -141,7 +157,7 @@ export class DiscountService implements OnModuleInit {
               discount_type: FlashSaleDiscountType.PERCENT,
               discount_value: 22,
               quantity_limit: 150,
-              sold_count: 89,
+              sold_count: 0,
               max_per_user: 3,
             }),
             this.itemRepo.create({
@@ -153,7 +169,7 @@ export class DiscountService implements OnModuleInit {
               discount_type: FlashSaleDiscountType.PERCENT,
               discount_value: 25,
               quantity_limit: 120,
-              sold_count: 55,
+              sold_count: 0,
               max_per_user: 2,
             }),
           ],
@@ -162,7 +178,9 @@ export class DiscountService implements OnModuleInit {
       }
 
       await this.seedAndSyncCombosAndGifts();
-    } catch {}
+    } catch (err: any) {
+      this.logger.error(`Không tạo được dữ liệu khuyến mãi mẫu: ${err?.message || err}`);
+    }
   }
 
   private async fetchRealProducts(): Promise<
@@ -344,7 +362,7 @@ export class DiscountService implements OnModuleInit {
 
   async getPublicVouchers(userId?: string) {
     const now = new Date();
-    const vouchers = await this.voucherRepo.find({
+    const allVouchers = await this.voucherRepo.find({
       where: {
         is_active: true,
         start_date: LessThanOrEqual(now),
@@ -352,6 +370,8 @@ export class DiscountService implements OnModuleInit {
       },
       order: { created_at: 'DESC' },
     });
+    // Mã trúng thưởng chỉ hiện với chủ nhân
+    const vouchers = allVouchers.filter((v) => !v.owner_user_id || v.owner_user_id === userId);
 
     if (!userId) {
       return vouchers.filter((v) => v.used_count < v.usage_limit);
@@ -375,8 +395,10 @@ export class DiscountService implements OnModuleInit {
     });
   }
 
+  /** Danh sách voucher dùng chung cho trang quản trị (không gồm mã trúng thưởng cấp riêng từng khách) */
   async getAllVouchers() {
     return this.voucherRepo.find({
+      where: { owner_user_id: IsNull() },
       order: { created_at: 'DESC' },
     });
   }
@@ -400,6 +422,8 @@ export class DiscountService implements OnModuleInit {
     if (!voucher) {
       throw new NotFoundException(`Mã giảm giá '${normalizedCode}' không tồn tại.`);
     }
+
+    assertVoucherOwner(voucher, userId);
 
     if (!voucher.is_active) {
       throw new BadRequestException(`Mã giảm giá '${normalizedCode}' hiện đang tạm khóa.`);
@@ -498,6 +522,8 @@ export class DiscountService implements OnModuleInit {
           return voucher;
         }
       }
+
+      assertVoucherOwner(voucher, userId);
 
       if (!voucher.is_active) {
         throw new BadRequestException('Voucher hiện đang bị tạm dừng');
@@ -2004,7 +2030,7 @@ export class DiscountService implements OnModuleInit {
 
     const prizes = this.getSpinPrizes();
     const totalWeight = prizes.reduce((s, p) => s + p.weight, 0);
-    let rand = Math.random() * totalWeight;
+    let rand = randomInt(totalWeight);
     let chosenIdx = 0;
     for (let i = 0; i < prizes.length; i++) {
       if (rand < prizes[i].weight) {
@@ -2014,46 +2040,55 @@ export class DiscountService implements OnModuleInit {
       rand -= prizes[i].weight;
     }
     const chosen = prizes[chosenIdx];
+    // Mỗi lượt trúng có mã riêng, dùng một lần, chỉ tài khoản trúng dùng được
+    const voucherCode = chosen.isWinning ? `${chosen.code}-${randomBytes(4).toString('hex').toUpperCase()}` : null;
 
-    if (chosen.isWinning && chosen.code) {
-      const existingVoucher = await this.voucherRepo.findOne({ where: { code: chosen.code } });
-      if (!existingVoucher) {
-        const now = new Date();
-        const nextYear = new Date();
-        nextYear.setFullYear(now.getFullYear() + 1);
-        await this.voucherRepo.save(
-          this.voucherRepo.create({
-            code: chosen.code,
-            description: `Phần thưởng Vòng Quay May Mắn: ${chosen.label}`,
-            discount_type: chosen.code === 'DRINK15' ? DiscountType.PERCENTAGE : DiscountType.FIXED_AMOUNT,
-            discount_value: chosen.code === 'CSM20KSPECIAL' ? 20000 : chosen.code === 'DRINK15' ? 15 : 10000,
-            min_order_value: 50000,
-            usage_limit: 5000,
-            max_usage_per_user: 10,
-            is_freeship: chosen.code === 'FREESHIP99',
-            start_date: now,
-            end_date: nextYear,
-            is_active: true,
+    let record: SpinHistory;
+    try {
+      record = await this.dataSource.transaction(async (manager) => {
+        // Ghi lượt quay trước: khoá duy nhất (user_id, spin_date) chặn hai lượt quay cùng lúc
+        const saved = await manager.save(
+          manager.create(SpinHistory, {
+            user_id: String(userId),
+            spin_date: today,
+            prize_id: chosen.id,
+            prize_label: chosen.label,
+            voucher_code: voucherCode,
           }),
         );
+        if (voucherCode) {
+          const now = new Date();
+          await manager.save(
+            manager.create(Voucher, {
+              code: voucherCode,
+              description: `Phần thưởng Vòng Quay May Mắn: ${chosen.label}`,
+              discount_type: chosen.code === 'DRINK15' ? DiscountType.PERCENTAGE : DiscountType.FIXED_AMOUNT,
+              discount_value: chosen.code === 'CSM20KSPECIAL' ? 20000 : chosen.code === 'DRINK15' ? 15 : 10000,
+              min_order_value: 50000,
+              usage_limit: 1,
+              max_usage_per_user: 1,
+              is_freeship: chosen.code === 'FREESHIP99',
+              start_date: now,
+              end_date: new Date(now.getTime() + SPIN_VOUCHER_VALID_DAYS * 86_400_000),
+              is_active: true,
+              owner_user_id: String(userId),
+            }),
+          );
+        }
+        return saved;
+      });
+    } catch (err: any) {
+      if (err?.code === 'ER_DUP_ENTRY' || err?.driverError?.code === 'ER_DUP_ENTRY') {
+        throw new ConflictException('Bạn đã hết lượt quay hôm nay. Hãy quay lại vào ngày mai!');
       }
+      throw err;
     }
-
-    const record = await this.spinHistoryRepo.save(
-      this.spinHistoryRepo.create({
-        user_id: String(userId),
-        spin_date: today,
-        prize_id: chosen.id,
-        prize_label: chosen.label,
-        voucher_code: chosen.code || null,
-      }),
-    );
 
     return {
       prizeIndex: chosenIdx,
       prizeId: chosen.id,
       prizeLabel: chosen.label,
-      voucherCode: chosen.code,
+      voucherCode,
       record,
     };
   }

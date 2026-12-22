@@ -12,12 +12,12 @@
 - **Giao diện Khách hàng & Quản trị (Frontend):** `http://localhost:3000`
 - **Cổng kết nối trung tâm (API Gateway):** `http://localhost:8000/api/v1`
 - **Tài liệu đặc tả API (Swagger UI):** `http://localhost:8000/docs`
-- **Mật khẩu dùng chung cho toàn bộ tài khoản demo:** `Demo@123456`
+- **Mật khẩu:** đọc từ các biến `SEED_*_PASSWORD` trong `.env` của máy demo, không ghi vào tài liệu.
 
 ### Danh sách tài khoản thực nghiệm chuẩn:
 | STT | Email | Vai trò (Role) | Chi nhánh phụ trách | Mục đích demo |
 | :---: | :--- | :--- | :---: | :--- |
-| 1 | `customer1@csm.vn` | `CUSTOMER` | Không | Mua hàng, thanh toán COD, huỷ đơn PENDING |
+| 1 | `customer1@csm.vn` | `CUSTOMER` | Không | Mua hàng, thanh toán COD, huỷ đơn online chờ thanh toán |
 | 2 | `customer2@csm.vn` | `CUSTOMER` | Không | Mua hàng thanh toán MOMO trực tuyến mô phỏng |
 | 3 | `manager.q1@csm.vn` | `BRANCH_MANAGER` | `br-01` (Bến Nghé - Q1) | Demo phân quyền khoá đơn hàng theo chi nhánh Q1 |
 | 4 | `manager.q2@csm.vn` | `BRANCH_MANAGER` | `br-02` (Phú Mỹ Hưng - Q7) | Đối chiếu phân quyền độc lập với chi nhánh Q1 |
@@ -38,11 +38,11 @@ sequenceDiagram
     Note over User,Core: PHẦN 1: TRẢI NGHIỆM KHÁCH HÀNG (O2O SHOPPING & SAGA)
     User->>FE: 1. Xem Trang chủ & Chọn chi nhánh br-01 (Bến Nghé - Q1)
     User->>FE: 2. Xem 26 SP & Test hết hàng tại chi nhánh br-02
-    User->>FE: 3. Mua hàng COD -> Kích hoạt Saga giữ kho (reserve-stock)
-    FE->>GW: POST /orders (Status: PENDING)
+    User->>FE: 3. Mua hàng COD -> Saga giữ kho rồi trừ kho
+    FE->>GW: POST /orders (COD: CONFIRMED, đã trừ kho)
     User->>FE: 4. Mua hàng MOMO -> Xác nhận mô phỏng -> Đổi sang PAID
     FE->>GW: POST /payments/simulate-success (Status: PAID)
-    User->>FE: 5. Vào /orders -> Tự huỷ đơn PENDING -> Saga hoàn kho (release-stock)
+    User->>FE: 5. Vào /orders -> Tự huỷ đơn online chờ thanh toán -> Saga nhả hàng đang giữ (release-stock)
     FE->>GW: PATCH /orders/:id/status (CANCELLED)
 
     Note over User,Core: PHẦN 2: QUẢN TRỊ & PHÂN QUYỀN (RBAC & INVENTORY)
@@ -90,14 +90,14 @@ sequenceDiagram
 ### BƯỚC 3: ĐẶT ĐƠN COD & KÍCH HOẠT SAGA GIỮ HÀNG (`reserve-stock`)
 * **Thời lượng:** ~ 45 giây.
 * **URL:** `http://localhost:3000/checkout`
-* **Tài khoản sử dụng:** `customer1@csm.vn` | Mật khẩu: `Demo@123456`
+* **Tài khoản sử dụng:** `customer1@csm.vn` (mật khẩu trong `.env`)
 * **Thao tác:**
   1. Chọn món **"Trà Sữa Trân Châu CSM"** (chi nhánh Q1 hiện chỉ có đúng 2 cái) -> Bấm **Thêm vào giỏ**.
   2. Vào giỏ hàng [http://localhost:3000/cart](http://localhost:3000/cart) -> Bấm **Tiến hành thanh toán**.
   3. Chọn phương thức **"Thanh toán khi nhận hàng (COD)"** -> Bấm nút **"Đặt hàng ngay"**.
 * **Lời nói với thầy:** 
-  > *"Khi bấm Đặt hàng, Order Service gọi sang Inventory Service thực hiện Bước 1 của Saga là `reserve-stock` (giữ hàng tạm thời bằng khoá bi quan pessimistic_write lock). Đơn hàng được tạo thành công ở trạng thái `PENDING`."*
-* **Kết quả mong đợi:** Đơn hàng tạo thành công, chuyển hướng đến trang xem chi tiết đơn với mã đơn dạng `#...` và trạng thái `PENDING`.
+  > *"Khi bấm Đặt hàng, Order Service gọi sang Inventory Service thực hiện Bước 1 của Saga là `reserve-stock` (giữ hàng tạm thời bằng khoá bi quan pessimistic_write lock). Đơn COD không phải chờ cổng thanh toán nên được xác nhận và trừ kho luôn, trạng thái `CONFIRMED`. Đơn online thì ở `PENDING` cho tới khi trả tiền."*
+* **Kết quả mong đợi:** Đơn hàng tạo thành công, chuyển hướng đến trang xem chi tiết đơn với mã đơn dạng `#...` và trạng thái **Đã xác nhận** (`CONFIRMED`), kèm tên, số điện thoại, địa chỉ người nhận.
 
 ---
 
@@ -115,15 +115,15 @@ sequenceDiagram
 
 ---
 
-### BƯỚC 5: LỊCH SỬ ĐƠN & KHÁCH TỰ HUỶ ĐƠN PENDING (SAGA BÙ TRỪ)
+### BƯỚC 5: LỊCH SỬ ĐƠN & KHÁCH TỰ HUỶ ĐƠN CHỜ THANH TOÁN (SAGA BÙ TRỪ)
 * **Thời lượng:** ~ 45 giây.
 * **URL:** `http://localhost:3000/orders`
 * **Thao tác:**
   1. Vào danh sách đơn hàng cá nhân: thấy đầy đủ các đơn đã đặt.
-  2. Tìm đơn hàng COD vừa tạo ở Bước 3 (trạng thái `PENDING`).
-  3. Bấm nút **"Huỷ đơn"**.
+  2. Đặt thêm một đơn **MOMO** nhưng không bấm xác nhận ở trang mô phỏng, quay lại `/orders` và mở đơn đó (trạng thái **Chờ thanh toán**).
+  3. Bấm **"Huỷ đơn hàng này"** -> **"Đồng ý huỷ đơn"**.
 * **Lời nói với thầy:** 
-  > *"Theo thiết kế State Machine, khách hàng CHỈ được quyền huỷ đơn khi đơn còn `PENDING`. Khi khách huỷ, hệ thống kích hoạt Giao dịch bù trừ (Compensating Transaction) gọi sang Inventory Service thực hiện `release-stock`, giải phóng số lượng giữ chỗ và hoàn trả tồn kho."*
+  > *"Theo thiết kế State Machine, khách tự huỷ được đơn đang chờ thanh toán (`PENDING`). Khi khách huỷ, hệ thống chạy giao dịch bù trừ `release-stock` để nhả hàng đang giữ. Đơn COD shop đã nhận (`CONFIRMED`) thì giao diện không cho khách tự huỷ; khi nhân viên huỷ, `return-stock` trả hàng về kho."*
 * **Kết quả mong đợi:** Trạng thái đơn chuyển sang `CANCELLED`. Nút huỷ đơn biến mất (trạng thái kết thúc).
 
 ---
@@ -132,13 +132,13 @@ sequenceDiagram
 *(Chuyển sang cửa sổ Trình duyệt ẩn danh Tab 2)*
 * **Thời lượng:** ~ 1 phút.
 * **URL:** `http://localhost:3000/admin/orders`
-* **Tài khoản sử dụng:** `manager.q1@csm.vn` | Mật khẩu: `Demo@123456`
+* **Tài khoản sử dụng:** `manager.q1@csm.vn` (mật khẩu trong `.env`)
 * **Thao tác:**
   1. Đăng nhập thành công với vai trò Quản lý chi nhánh Bến Nghé Q1.
   2. Xem danh sách đơn hàng quản trị:
 * **Chỉ cho thầy thấy:** 
   * Cột chi nhánh: **100% các đơn hiển thị đều có mã `br-01`**. Hoàn toàn không nhìn thấy bất kỳ đơn hàng nào của chi nhánh `br-02` (Q7).
-  * Thử chuyển trạng thái 1 đơn từ `PENDING` sang `CONFIRMED` bằng nút chuyển nhanh.
+  * Thử chuyển 1 đơn COD từ `CONFIRMED` sang `PAID` (đã thu tiền), rồi chụp ảnh đóng gói để bắt đầu giao.
 * **Lời nói với thầy:** 
   > *"Tại API Gateway và Order Controller, hệ thống tự động trích xuất `branch_id` từ JWT Claims của Quản lý và ép cứng câu truy vấn `WHERE branch_id = :userBranch`. Client không thể can thiệp URL để xem trộm đơn của chi nhánh khác."*
 
@@ -163,7 +163,7 @@ sequenceDiagram
   > 1. Kiến trúc Microservices gồm 8 dịch vụ độc lập kết nối qua API Gateway.
   > 2. Quản lý nhất quán dữ liệu phân tán bằng Saga Pattern (giữ kho, trừ kho, hoàn kho bù trừ).
   > 3. Phân quyền chặt chẽ theo chi nhánh vật lý và State Machine nghiêm ngặt cho vòng đời đơn hàng.
-  > 4. Bộ kiểm thử tự động đạt 121/121 ca E2E trên stack thực tế."*
+  > 4. Có unit test, test tích hợp chạy với MySQL thật và test giao diện tự động; kết quả mới nhất xem ở tab Actions trên GitHub."*
 
 ---
 
@@ -172,7 +172,7 @@ sequenceDiagram
 | Sự cố phát sinh | Nguyên nhân có thể | Phương án xử lý ngay |
 | :--- | :--- | :--- |
 | Trình duyệt không tải được trang sản phẩm | Do cache trình duyệt cũ | Nhấn `Ctrl + F5` để xoá cache nạp lại bundle mới nhất. |
-| Đăng nhập báo sai mật khẩu | Nhập nhầm ký tự hoa thường | Mật khẩu chuẩn toàn bộ hệ thống là: `Demo@123456`. |
+| Đăng nhập báo sai mật khẩu | Nhập nhầm ký tự hoa thường | Xem lại `SEED_*_PASSWORD` trong `.env`, chạy lại `npm run seed` nếu vừa đổi. |
 | Đặt hàng báo lỗi không đủ tồn kho | Do đã mua hết sạch món đó | Chọn món khác hoặc đăng nhập Admin vào `/admin/inventory` bấm nút Nhập kho 50 cái. |
 | Muốn reset làm mới dữ liệu demo ngay | Do đã tạo quá nhiều đơn thử nghiệm | Mở PowerShell chạy lệnh: `npm run seed:demo -- --reset -y && npm run seed:demo`. |
 
@@ -181,25 +181,25 @@ sequenceDiagram
 ## 5. BỘ CÂU HỎI THƯỜNG GẶP CỦA GIẢNG VIÊN VÀ CÂU TRẢ LỜI CHUẨN XÁC
 
 ### Câu 1: Tại sao nhóm dùng Saga Pattern mà không dùng Distributed Transaction (2PC)?
-* **Trả lời:** Giao thức 2PC (Two-Phase Commit) yêu cầu giữ khoá tài nguyên (Lock) xuyên suốt mạng phân tán, gây tắc nghẽn và giảm hiệu năng nghiêm trọng khi nhiều người cùng đặt hàng. Nhóm áp dụng mô hình **Saga dựa trên Choreography/Orchestration qua REST**:
+* **Trả lời:** Giao thức 2PC (Two-Phase Commit) yêu cầu giữ khoá tài nguyên (Lock) xuyên suốt mạng phân tán, gây tắc nghẽn và giảm hiệu năng nghiêm trọng khi nhiều người cùng đặt hàng. Nhóm áp dụng mô hình **Saga kiểu Orchestration: order-service điều phối các bước qua REST**:
   - Bước 1: Giữ kho tạm thời (`reserve-stock`).
-  - Bước 2: Lưu đơn `PENDING` và xử lý thanh toán.
+  - Bước 2: Lưu đơn `PENDING` cùng sự kiện trong một transaction, tạo link thanh toán nếu trả online.
   - Bước 3: Xác nhận trừ kho thật (`confirm-deduct`) hoặc kích hoạt giao dịch bù trừ hoàn kho (`release-stock`) nếu có lỗi/huỷ đơn.
-* **File minh chứng:** [`apps/order-service/src/order.controller.ts`](file:///E:/TLCN/CSM-BE/apps/order-service/src/order.controller.ts#L82-L138).
+* **File minh chứng:** [`apps/order-service/src/order.controller.ts`](../apps/order-service/src/order.controller.ts).
 
 ### Câu 2: Làm sao giải quyết vấn đề Race Condition khi 2 người cùng đặt 1 sản phẩm cuối cùng?
-* **Trả lời:** Tại Inventory Service, nhóm sử dụng khoá bi quan cấp cơ sở dữ liệu: `lock: { mode: 'pessimistic_write' }` bên trong Database Transaction (`QueryRunner`). Transaction nào đến trước sẽ giữ kho và giảm tồn khả dụng, transaction thứ hai sẽ nhận thông báo lỗi không đủ tồn kho ngay lập tức.
-* **File minh chứng:** [`apps/inventory-service/src/inventory.controller.ts`](file:///E:/TLCN/CSM-BE/apps/inventory-service/src/inventory.controller.ts#L93-L96).
+* **Trả lời:** Tại Inventory Service, nhóm sử dụng khoá bi quan cấp cơ sở dữ liệu: `lock: { mode: 'pessimistic_write' }` bên trong Database Transaction (`QueryRunner`). Transaction nào đến trước sẽ giữ kho và giảm tồn khả dụng, transaction thứ hai chờ khoá rồi nhận lỗi không đủ tồn kho. Test tích hợp `test/integration/inventory.int-spec.ts` cho 60 đơn cùng mua món còn 20 trên MySQL thật: đúng 20 đơn thành công.
+* **File minh chứng:** [`apps/inventory-service/src/inventory.controller.ts`](../apps/inventory-service/src/inventory.controller.ts).
 
 ### Câu 3: Làm thế nào đảm bảo Quản lý chi nhánh không xem hoặc sửa được đơn của chi nhánh khác?
 * **Trả lời:** Nhóm kiểm soát 2 lớp:
   1. Lớp xác thực tại API Gateway: Giải mã JWT token để lấy `role` và `branch_id`.
   2. Lớp nghiệp vụ tại Order Service: Nếu `role === 'BRANCH_MANAGER'`, câu lệnh TypeORM QueryBuilder tự động ép cứng điều kiện `qb.andWhere('order.branch_id = :userBranch', { userBranch: userBranchId })`, bỏ qua bất kỳ tham số lọc nào mà client truyền lên.
-* **File minh chứng:** [`apps/order-service/src/order.controller.ts`](file:///E:/TLCN/CSM-BE/apps/order-service/src/order.controller.ts#L366-L372).
+* **File minh chứng:** [`apps/order-service/src/order.controller.ts`](../apps/order-service/src/order.controller.ts).
 
 ### Câu 4: Cổng thanh toán mô phỏng được bảo mật như thế nào?
 * **Trả lời:** Không thể can thiệp đổi trạng thái tuỳ tiện vì:
   1. Cờ mô phỏng `PAYMENT_SIMULATION` chỉ đọc từ biến môi trường máy chủ.
   2. Đường dẫn thanh toán chứa JWT token được ký bởi `PAYMENT_SIMULATION_SECRET`, mã hoá kèm `orderId` và chỉ có hiệu lực 10 phút.
   3. API `POST /payments/simulate-success` kiểm tra chữ ký token và xác thực token phải khớp chính xác với `orderId` trước khi chuyển trạng thái đơn.
-* **File minh chứng:** [`apps/payment-service/src/payment.controller.ts`](file:///E:/TLCN/CSM-BE/apps/payment-service/src/payment.controller.ts#L40-L57).
+* **File minh chứng:** [`apps/payment-service/src/payment.controller.ts`](../apps/payment-service/src/payment.controller.ts).
