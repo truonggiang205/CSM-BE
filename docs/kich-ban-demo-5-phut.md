@@ -17,7 +17,7 @@
 ### Danh sách tài khoản thực nghiệm chuẩn:
 | STT | Email | Vai trò (Role) | Chi nhánh phụ trách | Mục đích demo |
 | :---: | :--- | :--- | :---: | :--- |
-| 1 | `customer1@csm.vn` | `CUSTOMER` | Không | Mua hàng, thanh toán COD, huỷ đơn chưa thu tiền |
+| 1 | `customer1@csm.vn` | `CUSTOMER` | Không | Mua hàng, thanh toán COD, huỷ đơn online chờ thanh toán |
 | 2 | `customer2@csm.vn` | `CUSTOMER` | Không | Mua hàng thanh toán MOMO trực tuyến mô phỏng |
 | 3 | `manager.q1@csm.vn` | `BRANCH_MANAGER` | `br-01` (Bến Nghé - Q1) | Demo phân quyền khoá đơn hàng theo chi nhánh Q1 |
 | 4 | `manager.q2@csm.vn` | `BRANCH_MANAGER` | `br-02` (Phú Mỹ Hưng - Q7) | Đối chiếu phân quyền độc lập với chi nhánh Q1 |
@@ -42,7 +42,7 @@ sequenceDiagram
     FE->>GW: POST /orders (COD: CONFIRMED, đã trừ kho)
     User->>FE: 4. Mua hàng MOMO -> Xác nhận mô phỏng -> Đổi sang PAID
     FE->>GW: POST /payments/simulate-success (Status: PAID)
-    User->>FE: 5. Vào /orders -> Tự huỷ đơn COD -> Saga trả hàng về kho (return-stock)
+    User->>FE: 5. Vào /orders -> Tự huỷ đơn online chờ thanh toán -> Saga nhả hàng đang giữ (release-stock)
     FE->>GW: PATCH /orders/:id/status (CANCELLED)
 
     Note over User,Core: PHẦN 2: QUẢN TRỊ & PHÂN QUYỀN (RBAC & INVENTORY)
@@ -115,15 +115,15 @@ sequenceDiagram
 
 ---
 
-### BƯỚC 5: LỊCH SỬ ĐƠN & KHÁCH TỰ HUỶ ĐƠN CHƯA THU TIỀN (SAGA BÙ TRỪ)
+### BƯỚC 5: LỊCH SỬ ĐƠN & KHÁCH TỰ HUỶ ĐƠN CHỜ THANH TOÁN (SAGA BÙ TRỪ)
 * **Thời lượng:** ~ 45 giây.
 * **URL:** `http://localhost:3000/orders`
 * **Thao tác:**
   1. Vào danh sách đơn hàng cá nhân: thấy đầy đủ các đơn đã đặt.
-  2. Tìm đơn hàng COD vừa tạo ở Bước 3 (trạng thái `CONFIRMED`).
-  3. Bấm nút **"Huỷ đơn"**.
+  2. Đặt thêm một đơn **MOMO** nhưng không bấm xác nhận ở trang mô phỏng, quay lại `/orders` và mở đơn đó (trạng thái **Chờ thanh toán**).
+  3. Bấm **"Huỷ đơn hàng này"** -> **"Đồng ý huỷ đơn"**.
 * **Lời nói với thầy:** 
-  > *"Theo thiết kế State Machine, khách hàng chỉ được huỷ đơn khi shop chưa thu tiền (`PENDING` hoặc `CONFIRMED`). Khi khách huỷ, hệ thống chạy giao dịch bù trừ: đơn `PENDING` thì `release-stock` nhả hàng đang giữ, đơn `CONFIRMED` thì `return-stock` trả hàng về kho."*
+  > *"Theo thiết kế State Machine, khách tự huỷ được đơn đang chờ thanh toán (`PENDING`). Khi khách huỷ, hệ thống chạy giao dịch bù trừ `release-stock` để nhả hàng đang giữ. Đơn COD shop đã nhận (`CONFIRMED`) thì giao diện không cho khách tự huỷ; khi nhân viên huỷ, `return-stock` trả hàng về kho."*
 * **Kết quả mong đợi:** Trạng thái đơn chuyển sang `CANCELLED`. Nút huỷ đơn biến mất (trạng thái kết thúc).
 
 ---
