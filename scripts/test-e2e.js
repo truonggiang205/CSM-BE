@@ -44,8 +44,12 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 const BASE_URL = process.env.TEST_API_URL || 'http://localhost:8000/api/v1';
 const PAYMENT_SIMULATION_SECRET = process.env.PAYMENT_SIMULATION_SECRET;
 const SEED_PASSWORD = process.env.SEED_PASSWORD;
-if (!PAYMENT_SIMULATION_SECRET || !SEED_PASSWORD) {
-  console.error('❌ Thiếu biến môi trường bắt buộc: PAYMENT_SIMULATION_SECRET hoặc SEED_PASSWORD');
+const INTERNAL_SECRET = process.env.INTERNAL_SECRET;
+// API giữ / nhả / trừ kho là API nội bộ, Gateway chặn 403 nên test gọi thẳng inventory-service như order-service
+const INVENTORY_SERVICE_URL = process.env.TEST_INVENTORY_URL || 'http://localhost:3003';
+const INTERNAL_HEADERS = { 'x-internal-secret': INTERNAL_SECRET };
+if (!PAYMENT_SIMULATION_SECRET || !SEED_PASSWORD || !INTERNAL_SECRET) {
+  console.error('❌ Thiếu biến môi trường bắt buộc: PAYMENT_SIMULATION_SECRET, SEED_PASSWORD hoặc INTERNAL_SECRET');
   process.exit(1);
 }
 const shouldCleanup = process.argv.includes('--cleanup') || process.env.TEST_CLEANUP === 'true';
@@ -630,22 +634,22 @@ async function runSuite() {
     async () => {
       const dupRefId = 'race-order-' + Date.now();
       const req1 = axios.post(
-        `${BASE_URL}/inventory/reserve-stock`,
+        `${INVENTORY_SERVICE_URL}/inventory/reserve-stock`,
         {
           branchId,
           referenceId: dupRefId,
           items: [{ productId, quantity: 2 }],
         },
-        { headers: { Authorization: `Bearer ${adminAccessToken}` } }
+        { headers: INTERNAL_HEADERS }
       );
       const req2 = axios.post(
-        `${BASE_URL}/inventory/reserve-stock`,
+        `${INVENTORY_SERVICE_URL}/inventory/reserve-stock`,
         {
           branchId,
           referenceId: dupRefId,
           items: [{ productId, quantity: 2 }],
         },
-        { headers: { Authorization: `Bearer ${adminAccessToken}` } }
+        { headers: INTERNAL_HEADERS }
       );
       const [res1, res2] = await Promise.all([req1, req2]);
       return {
@@ -659,6 +663,17 @@ async function runSuite() {
   );
 
   await testCase(
+    '4.1b API giữ kho nội bộ bị Gateway chặn kể cả với ADMIN -> 403 Forbidden',
+    { expectedStatus: 403 },
+    async () =>
+      axios.post(
+        `${BASE_URL}/inventory/reserve-stock`,
+        { branchId, referenceId: 'blocked-' + Date.now(), items: [{ productId, quantity: 1 }] },
+        { headers: { Authorization: `Bearer ${adminAccessToken}` } },
+      ),
+  );
+
+  await testCase(
     '4.2 Concurrency kho: 5 request reserve-stock đồng thời với referenceId khác nhau đều thành công',
     {
       expectedStatus: 200,
@@ -667,13 +682,13 @@ async function runSuite() {
     async () => {
       const concurrentRequests = Array.from({ length: 5 }).map((_, idx) =>
         axios.post(
-          `${BASE_URL}/inventory/reserve-stock`,
+          `${INVENTORY_SERVICE_URL}/inventory/reserve-stock`,
           {
             branchId,
             referenceId: `concurrency-ref-${Date.now()}-${idx}`,
             items: [{ productId, quantity: 1 }],
           },
-          { headers: { Authorization: `Bearer ${adminAccessToken}` } }
+          { headers: INTERNAL_HEADERS }
         )
       );
       const responses = await Promise.all(concurrentRequests);
@@ -1142,26 +1157,26 @@ async function runSuite() {
       const beforeStock = beforeStockRes.data.find((b) => b.branch_id === branchId);
 
       await axios.post(
-        `${BASE_URL}/inventory/reserve-stock`,
+        `${INVENTORY_SERVICE_URL}/inventory/reserve-stock`,
         {
           branchId,
           referenceId: simRefId,
           items: [{ productId, quantity: 10 }],
         },
-        { headers: { Authorization: `Bearer ${adminAccessToken}` } }
+        { headers: INTERNAL_HEADERS }
       );
 
       const duringStockRes = await axios.get(`${BASE_URL}/inventory/product/${productId}`);
       const duringStock = duringStockRes.data.find((b) => b.branch_id === branchId);
 
       await axios.post(
-        `${BASE_URL}/inventory/release-stock`,
+        `${INVENTORY_SERVICE_URL}/inventory/release-stock`,
         {
           branchId,
           referenceId: simRefId,
           items: [{ productId, quantity: 10 }],
         },
-        { headers: { Authorization: `Bearer ${adminAccessToken}` } }
+        { headers: INTERNAL_HEADERS }
       );
 
       const afterStockRes = await axios.get(`${BASE_URL}/inventory/product/${productId}`);
