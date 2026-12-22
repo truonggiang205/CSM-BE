@@ -22,6 +22,7 @@ import { In, IsNull, Repository } from 'typeorm';
 import { Banner, BANNER_PLACEMENTS, BannerPlacement } from '../entities/banner.entity';
 import { Announcement } from '../entities/announcement.entity';
 import { HomeLayout, HOME_BLOCK_KEYS, HomeLayoutBlock } from '../entities/home-layout.entity';
+import { HeroGreeting, GREETING_SLOT_KEYS, GreetingSlot } from '../entities/hero-greeting.entity';
 import { HomeSection, HOME_SECTION_TYPES, HomeSectionType } from '../entities/home-section.entity';
 import { HomeSectionItem } from '../entities/home-section-item.entity';
 import { Product } from '../entities/product.entity';
@@ -36,6 +37,8 @@ import {
   CreateAnnouncementDto,
   UpdateAnnouncementDto,
   UpsertLayoutDto,
+  UpsertGreetingDto,
+  GreetingSlotDto,
 } from '../dto/storefront.dto';
 import { saveUploadedImage, MAX_IMAGE_SIZE } from '../utils/image-upload';
 import {
@@ -86,6 +89,23 @@ export function normalizeLayoutBlocks(blocks: HomeLayoutBlock[]): HomeLayoutBloc
   return result;
 }
 
+/** Chuẩn hoá banner chào: luôn đủ 4 khung giờ, chuỗi rỗng thành null (= dùng nội dung mặc định). */
+export function normalizeGreetingSlots(slots: (GreetingSlotDto | GreetingSlot)[]): GreetingSlot[] {
+  const text = (v?: string | null) => v?.trim() || null;
+  return GREETING_SLOT_KEYS.map((key) => {
+    const slot = (slots || []).find((s) => s.key === key);
+    return {
+      key,
+      badge: text(slot?.badge),
+      title: text(slot?.title),
+      subtitle: text(slot?.subtitle),
+      cta_text: text(slot?.cta_text),
+      cta_link: text(slot?.cta_link),
+      items: (slot?.items || []).map((i) => ({ product_id: i.product_id, tag: text(i.tag) })),
+    };
+  });
+}
+
 function assertSectionType(type: string): HomeSectionType {
   const upper = String(type || '').toUpperCase();
   if (!(HOME_SECTION_TYPES as readonly string[]).includes(upper)) {
@@ -110,6 +130,8 @@ export class StorefrontController {
     private readonly announcementRepository: Repository<Announcement>,
     @InjectRepository(HomeLayout)
     private readonly layoutRepository: Repository<HomeLayout>,
+    @InjectRepository(HeroGreeting)
+    private readonly greetingRepository: Repository<HeroGreeting>,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -122,6 +144,7 @@ export class StorefrontController {
    * - banners: slider trang chủ (HOME_HERO); placements: banner ở các vị trí khác
    * - announcements: thanh thông báo trên cùng
    * - sections: các khối sản phẩm nổi bật; layout: thứ tự/bật tắt khối trang chủ
+   * - greeting: banner chào theo khung giờ ở đầu trang (null = nội dung mặc định)
    * Nội dung chi nhánh luôn đứng trước/ghi đè nội dung toàn chuỗi.
    */
   @Get('home')
@@ -157,6 +180,13 @@ export class StorefrontController {
       (branchId && layoutRows.find((l) => l.branch_id === branchId)) || layoutRows.find((l) => l.branch_id === null);
     const layout = layoutRow ? normalizeLayoutBlocks(layoutRow.blocks) : null;
 
+    const greetingRows = await this.greetingRepository.find({
+      where: scopes.map((b) => ({ branch_id: b as any })),
+    });
+    const greetingRow =
+      (branchId && greetingRows.find((g) => g.branch_id === branchId)) || greetingRows.find((g) => g.branch_id === null);
+    const greeting = greetingRow ? normalizeGreetingSlots(greetingRow.slots) : null;
+
     const sectionRows = await this.sectionRepository.find({
       where: scopes.map((b) => ({ branch_id: b as any })),
       relations: ['items', 'items.product', 'items.product.category'],
@@ -180,7 +210,7 @@ export class StorefrontController {
       sections[type] = chosen ? this.serializeSection(chosen) : null;
     }
 
-    return { branch_id: branchId, banners, placements, announcements, sections, layout };
+    return { branch_id: branchId, banners, placements, announcements, sections, layout, greeting };
   }
 
   // ---------------------------------------------------------------------------
@@ -460,6 +490,68 @@ export class StorefrontController {
     if (!row) throw new NotFoundException('Phạm vi này chưa có bố cục riêng');
     await this.layoutRepository.delete(row.id);
     return { success: true, message: 'Đã khôi phục bố cục mặc định' };
+  }
+
+  // ---------------------------------------------------------------------------
+  // ADMIN / BRANCH_MANAGER: banner chào theo khung giờ
+  // ---------------------------------------------------------------------------
+
+  /** GET /storefront/greeting?branchId= — slots riêng của phạm vi; inherited_slots là bản toàn chuỗi chi nhánh đang dùng. */
+  @Roles(...MANAGERS)
+  @Get('greeting')
+  async getGreeting(@Headers() headers: Record<string, any>, @Query('branchId') rawBranchId?: string) {
+    const actor = getActor(headers);
+    const branchId = resolveWritableBranch(actor, rawBranchId);
+    const own = await this.greetingRepository.findOne({ where: { branch_id: branchWhere(branchId) as any } });
+    const inherited =
+      !own && branchId !== null
+        ? await this.greetingRepository.findOne({ where: { branch_id: IsNull() } })
+        : null;
+    return {
+      branch_id: branchId,
+      slots: own ? normalizeGreetingSlots(own.slots) : null,
+      inherited_slots: inherited ? normalizeGreetingSlots(inherited.slots) : null,
+    };
+  }
+
+  @Roles(...MANAGERS)
+  @Put('greeting')
+  async upsertGreeting(@Headers() headers: Record<string, any>, @Body() body: UpsertGreetingDto) {
+    const actor = getActor(headers);
+    const branchId = resolveWritableBranch(actor, body.branch_id);
+    const keys = body.slots.map((s) => s.key);
+    if (new Set(keys).size !== keys.length) {
+      throw new BadRequestException('Mỗi khung giờ chỉ được xuất hiện một lần');
+    }
+    const slots = normalizeGreetingSlots(body.slots);
+    for (const slot of slots) {
+      if (new Set(slot.items.map((i) => i.product_id)).size !== slot.items.length) {
+        throw new BadRequestException('Một sản phẩm chỉ được chọn một lần trong mỗi khung giờ');
+      }
+    }
+    const productIds = [...new Set(slots.flatMap((s) => s.items.map((i) => i.product_id)))];
+    if (productIds.length) {
+      const products = await this.productRepository.find({ where: { id: In(productIds) } });
+      if (products.length !== productIds.length) throw new NotFoundException('Có sản phẩm không tồn tại');
+    }
+
+    let row = await this.greetingRepository.findOne({ where: { branch_id: branchWhere(branchId) as any } });
+    if (!row) row = this.greetingRepository.create({ branch_id: branchId });
+    row.slots = slots;
+    row.updated_by = actor.userId;
+    await this.greetingRepository.save(row);
+    return { branch_id: branchId, slots, inherited_slots: null };
+  }
+
+  @Roles(...MANAGERS)
+  @Delete('greeting')
+  async deleteGreeting(@Headers() headers: Record<string, any>, @Query('branchId') rawBranchId?: string) {
+    const actor = getActor(headers);
+    const branchId = resolveWritableBranch(actor, rawBranchId);
+    const row = await this.greetingRepository.findOne({ where: { branch_id: branchWhere(branchId) as any } });
+    if (!row) throw new NotFoundException('Phạm vi này chưa có banner chào riêng');
+    await this.greetingRepository.delete(row.id);
+    return { success: true, message: 'Đã khôi phục banner chào mặc định' };
   }
 
   /** POST /storefront/images (multipart, field "image") — tải ảnh banner, trả về image_url. */
