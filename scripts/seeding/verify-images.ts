@@ -16,6 +16,22 @@ interface ManifestEntry {
 async function verifyProductImages() {
   const manifestPath = path.resolve(__dirname, 'catalog/image-manifest.json');
   const manifest: ManifestEntry[] = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const mmPath = path.resolve(__dirname, 'catalog/mm-verified-products.json');
+  if (fs.existsSync(mmPath)) {
+    const mmProds: Array<{ sku: string; name: string; image_url: string; referenceSource: string; verifiedDate: string }> =
+      JSON.parse(fs.readFileSync(mmPath, 'utf8'));
+    for (const mp of mmProds) {
+      manifest.push({
+        sku: mp.sku,
+        productName: mp.name,
+        imageUrl: mp.image_url,
+        source: mp.referenceSource,
+        exactMatch: true,
+        status: 'Verified',
+        verifiedAt: mp.verifiedDate,
+      });
+    }
+  }
   const manifestBySku = new Map(manifest.map((m) => [m.sku, m]));
 
   const ds = createAllDataSources();
