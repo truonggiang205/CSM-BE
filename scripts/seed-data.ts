@@ -848,7 +848,7 @@ async function runSeed() {
   try {
     const loginRes = await axios.post(`${GATEWAY_URL}/auth/login`, {
       email: 'admin@csm.vn',
-      password: seedPassword,
+      password: rolePasswords[UserRole.ADMIN],
     });
     adminToken = loginRes.data.accessToken;
     console.log('  🔑 Đăng nhập tài khoản Admin thành công để cấp quyền tải ảnh.');
@@ -1002,13 +1002,13 @@ async function runSeed() {
   let mgr2Token = '';
 
   try {
-    const resC1 = await axios.post(`${GATEWAY_URL}/auth/login`, { email: 'customer1@csm.vn', password: seedPassword });
+    const resC1 = await axios.post(`${GATEWAY_URL}/auth/login`, { email: 'customer1@csm.vn', password: rolePasswords[UserRole.CUSTOMER] });
     cust1Token = resC1.data.accessToken;
-    const resC2 = await axios.post(`${GATEWAY_URL}/auth/login`, { email: 'customer2@csm.vn', password: seedPassword });
+    const resC2 = await axios.post(`${GATEWAY_URL}/auth/login`, { email: 'customer2@csm.vn', password: rolePasswords[UserRole.CUSTOMER] });
     cust2Token = resC2.data.accessToken;
-    const resM1 = await axios.post(`${GATEWAY_URL}/auth/login`, { email: 'manager.q1@csm.vn', password: seedPassword });
+    const resM1 = await axios.post(`${GATEWAY_URL}/auth/login`, { email: 'manager.q1@csm.vn', password: rolePasswords[UserRole.BRANCH_MANAGER] });
     mgr1Token = resM1.data.accessToken;
-    const resM2 = await axios.post(`${GATEWAY_URL}/auth/login`, { email: 'manager.q2@csm.vn', password: seedPassword });
+    const resM2 = await axios.post(`${GATEWAY_URL}/auth/login`, { email: 'manager.q2@csm.vn', password: rolePasswords[UserRole.BRANCH_MANAGER] });
     mgr2Token = resM2.data.accessToken;
   } catch (err: any) {
     console.warn('  ⚠️ Đăng nhập tài khoản demo gặp lỗi:', err.message);
