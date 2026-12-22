@@ -10,6 +10,7 @@ import { HomeSection } from './entities/home-section.entity';
 import { HomeSectionItem } from './entities/home-section-item.entity';
 import { Announcement } from './entities/announcement.entity';
 import { HomeLayout } from './entities/home-layout.entity';
+import { HeroGreeting } from './entities/hero-greeting.entity';
 import { StorefrontController } from './storefront/storefront.controller';
 import { WishlistItem } from './entities/wishlist.entity';
 
@@ -28,7 +29,7 @@ import { WishlistItem } from './entities/wishlist.entity';
       useFactory: (configService: ConfigService) => ({
         type: 'mysql',
         url: configService.get<string>('PRODUCT_DB_URL'),
-        entities: [Product, Category, Banner, HomeSection, HomeSectionItem, Announcement, HomeLayout, WishlistItem],
+        entities: [Product, Category, Banner, HomeSection, HomeSectionItem, Announcement, HomeLayout, HeroGreeting, WishlistItem],
         synchronize:
           configService.get<string>('NODE_ENV') === 'development' ||
           configService.get<string>('DB_SYNC') === 'true',
@@ -41,7 +42,7 @@ import { WishlistItem } from './entities/wishlist.entity';
 
       inject: [ConfigService],
     }),
-    TypeOrmModule.forFeature([Product, Category, Banner, HomeSection, HomeSectionItem, Announcement, HomeLayout, WishlistItem]),
+    TypeOrmModule.forFeature([Product, Category, Banner, HomeSection, HomeSectionItem, Announcement, HomeLayout, HeroGreeting, WishlistItem]),
   ],
   controllers: [ProductController, StorefrontController],
   providers: [],

@@ -43,7 +43,7 @@ Quyền truy cập được xác định chính xác theo mã nguồn thực t�
 
 | Method | Đường dẫn API | Quyền truy cập (RBAC) | Tham số / Body chính | Mã HTTP phản hồi | Mô tả nghiệp vụ & Ghi chú bảo mật |
 | :--- | :--- | :--- | :--- | :---: | :--- |
-| `GET` | `/api/v1/storefront/home` | **Public** | Query: `branchId` | `200` | Nội dung giao diện cho khách: `banners` (slider trang chủ), `placements` (`PRODUCTS_TOP`, `CART`, `POPUP` tối đa 1), `announcements` (thanh thông báo), `sections` (3 khối sản phẩm), `layout` (thứ tự/bật tắt 10 khối, `null` = mặc định). Nội dung chi nhánh đứng trước/ghi đè toàn chuỗi |
+| `GET` | `/api/v1/storefront/home` | **Public** | Query: `branchId` | `200` | Nội dung giao diện cho khách: `banners` (slider trang chủ), `placements` (`PRODUCTS_TOP`, `CART`, `POPUP` tối đa 1), `announcements` (thanh thông báo), `sections` (3 khối sản phẩm), `layout` (thứ tự/bật tắt 10 khối, `null` = mặc định), `greeting` (banner chào theo 4 khung giờ, `null` = mặc định). Nội dung chi nhánh đứng trước/ghi đè toàn chuỗi |
 | `POST` | `/api/v1/storefront/banners/:id/click` | **Public** | Path: `id` | `200`, `404` | Tăng `click_count` của banner (đo hiệu quả) |
 | `GET` | `/api/v1/storefront/banners` | **ADMIN, BRANCH_MANAGER** | Query: `branchId`, `placement` | `200`, `401`, `403` | Danh sách banner của một phạm vi, kể cả đang tắt |
 | `POST` | `/api/v1/storefront/banners` | **ADMIN, BRANCH_MANAGER** | Body: `placement` (`HOME_HERO` mặc định, `PRODUCTS_TOP`, `CART`, `POPUP`), `title`, `image_url`, `highlight`, `badge`, `description`, `link_url`, `cta_text`, `is_active`, `start_at`, `end_at`, `branch_id` | `201`, `400`, `403` | Tạo banner |
@@ -61,6 +61,9 @@ Quyền truy cập được xác định chính xác theo mã nguồn thực t�
 | `GET` | `/api/v1/storefront/layout` | **ADMIN, BRANCH_MANAGER** | Query: `branchId` | `200`, `403` | Bố cục riêng của phạm vi (`blocks: null` nếu chưa cấu hình) |
 | `PUT` | `/api/v1/storefront/layout` | **ADMIN, BRANCH_MANAGER** | Body: `branch_id`, `blocks[{key, visible}]` | `200`, `400`, `403` | Lưu thứ tự và bật/tắt các khối trang chủ |
 | `DELETE` | `/api/v1/storefront/layout` | **ADMIN, BRANCH_MANAGER** | Query: `branchId` | `200`, `403`, `404` | Xóa bố cục riêng, quay về bố cục toàn chuỗi/mặc định |
+| `GET` | `/api/v1/storefront/greeting` | **ADMIN, BRANCH_MANAGER** | Query: `branchId` | `200`, `403` | Banner chào của phạm vi (`slots: null` nếu chưa cấu hình; `inherited_slots` là bản toàn chuỗi chi nhánh đang dùng) |
+| `PUT` | `/api/v1/storefront/greeting` | **ADMIN, BRANCH_MANAGER** | Body: `branch_id`, `slots[{key, badge, title, subtitle, cta_text, cta_link, items[{product_id, tag}]}]` (`key`: `MORNING`, `NOON`, `AFTERNOON`, `NIGHT`; ≤ 4 sản phẩm mỗi khung) | `200`, `400`, `403`, `404` | Lưu nội dung và sản phẩm của banner chào; trường trống dùng nội dung mặc định |
+| `DELETE` | `/api/v1/storefront/greeting` | **ADMIN, BRANCH_MANAGER** | Query: `branchId` | `200`, `403`, `404` | Xóa cấu hình riêng, quay về bản toàn chuỗi/mặc định |
 
 ---
 

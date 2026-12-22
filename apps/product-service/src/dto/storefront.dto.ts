@@ -11,11 +11,13 @@ import {
   ValidateNested,
   ArrayMaxSize,
   IsIn,
+  Matches,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { BANNER_PLACEMENTS, BannerPlacement } from '../entities/banner.entity';
 import { ANNOUNCEMENT_TONES, AnnouncementTone } from '../entities/announcement.entity';
 import { HOME_BLOCK_KEYS, HomeBlockKey } from '../entities/home-layout.entity';
+import { GREETING_MAX_ITEMS, GREETING_SLOT_KEYS, GreetingSlotKey } from '../entities/hero-greeting.entity';
 
 const PLACEMENT_MSG = `placement phải là một trong: ${BANNER_PLACEMENTS.join(', ')}`;
 
@@ -181,4 +183,45 @@ export class UpsertLayoutDto {
   @ValidateNested({ each: true })
   @Type(() => LayoutBlockDto)
   blocks: LayoutBlockDto[];
+}
+
+export class GreetingItemDto {
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(36)
+  product_id: string;
+
+  @IsOptional() @IsString() @MaxLength(20, { message: 'Nhãn sản phẩm tối đa 20 ký tự' }) tag?: string | null;
+}
+
+export class GreetingSlotDto {
+  @IsIn(GREETING_SLOT_KEYS as unknown as string[], { message: `key phải là một trong: ${GREETING_SLOT_KEYS.join(', ')}` })
+  key: GreetingSlotKey;
+
+  @IsOptional() @IsString() @MaxLength(60) badge?: string | null;
+  @IsOptional() @IsString() @MaxLength(80) title?: string | null;
+  @IsOptional() @IsString() @MaxLength(200) subtitle?: string | null;
+  @IsOptional() @IsString() @MaxLength(40) cta_text?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  @Matches(/^(\/(?![/\\]).*)?$/, { message: 'Đường dẫn nút phải là trang trong web, bắt đầu bằng "/" (ví dụ /products)' })
+  cta_link?: string | null;
+
+  @IsArray()
+  @ArrayMaxSize(GREETING_MAX_ITEMS, { message: `Mỗi khung giờ tối đa ${GREETING_MAX_ITEMS} sản phẩm` })
+  @ValidateNested({ each: true })
+  @Type(() => GreetingItemDto)
+  items: GreetingItemDto[];
+}
+
+export class UpsertGreetingDto {
+  @IsOptional() @IsString() branch_id?: string | null;
+
+  @IsArray()
+  @ArrayMaxSize(GREETING_SLOT_KEYS.length)
+  @ValidateNested({ each: true })
+  @Type(() => GreetingSlotDto)
+  slots: GreetingSlotDto[];
 }
