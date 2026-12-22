@@ -64,7 +64,10 @@ export class InventoryController {
     @Headers('x-branch-id') userBranchId?: string,
     @Query('referenceId') referenceId?: string,
     @Query('stockId') stockId?: string,
+    @Query('limit') limitRaw?: string,
   ) {
+    // Mặc định 500 giao dịch gần nhất, tối đa 2000, để sổ kho lớn không kéo hết vào bộ nhớ
+    const limit = Math.min(2000, Math.max(1, Math.trunc(Number(limitRaw)) || 500));
     const where: any = {};
     if (referenceId) where.reference_id = referenceId;
     if (stockId) where.stock_id = stockId;
@@ -86,10 +89,12 @@ export class InventoryController {
       }
     }
 
-    return this.stockTxRepository.find({
+    const latest = await this.stockTxRepository.find({
       where,
-      order: { created_at: 'ASC' },
+      order: { created_at: 'DESC' },
+      take: limit,
     });
+    return latest.reverse();
   }
 
   /**

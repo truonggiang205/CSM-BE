@@ -21,7 +21,7 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Vui lòng cấu hình MYSQL_ROOT_PASSWORD trong .env}
     ports:
-      - "${MYSQL_PORT:-3306}:3306"
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
       - ./infrastructure/docker/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -100,7 +100,7 @@ services:
     volumes:
       - product_uploads:/app/uploads
     ports:
-      - "${AUTH_PORT:-3001}:${AUTH_PORT:-3001}"
+      - "127.0.0.1:${AUTH_PORT:-3001}:${AUTH_PORT:-3001}"
     depends_on:
       mysql:
         condition: service_healthy
@@ -133,7 +133,7 @@ services:
     volumes:
       - product_uploads:/app/uploads
     ports:
-      - "${PRODUCT_PORT:-3002}:${PRODUCT_PORT:-3002}"
+      - "127.0.0.1:${PRODUCT_PORT:-3002}:${PRODUCT_PORT:-3002}"
     depends_on:
       mysql:
         condition: service_healthy
@@ -164,7 +164,7 @@ services:
       ORDER_SERVICE_URL: http://order-service:${ORDER_PORT:-3004}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
     ports:
-      - "${INVENTORY_PORT:-3003}:${INVENTORY_PORT:-3003}"
+      - "127.0.0.1:${INVENTORY_PORT:-3003}:${INVENTORY_PORT:-3003}"
     depends_on:
       mysql:
         condition: service_healthy
@@ -207,7 +207,7 @@ services:
     volumes:
       - product_uploads:/app/uploads
     ports:
-      - "${ORDER_PORT:-3004}:${ORDER_PORT:-3004}"
+      - "127.0.0.1:${ORDER_PORT:-3004}:${ORDER_PORT:-3004}"
     depends_on:
       mysql:
         condition: service_healthy
@@ -253,7 +253,7 @@ services:
       VNPAY_HASH_SECRET: ${VNPAY_HASH_SECRET:-}
       VNPAY_PAY_URL: ${VNPAY_PAY_URL:-https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
     ports:
-      - "${PAYMENT_PORT:-3005}:${PAYMENT_PORT:-3005}"
+      - "127.0.0.1:${PAYMENT_PORT:-3005}:${PAYMENT_PORT:-3005}"
     depends_on:
       mysql:
         condition: service_healthy
@@ -287,7 +287,7 @@ services:
       RABBITMQ_RETRY_DELAY_MS: ${RABBITMQ_RETRY_DELAY_MS:-10000}
       RABBITMQ_MAX_RETRIES: ${RABBITMQ_MAX_RETRIES:-5}
     ports:
-      - "${NOTIFICATION_PORT:-3006}:${NOTIFICATION_PORT:-3006}"
+      - "127.0.0.1:${NOTIFICATION_PORT:-3006}:${NOTIFICATION_PORT:-3006}"
     depends_on:
       mysql:
         condition: service_healthy
@@ -319,10 +319,11 @@ services:
       DISCOUNT_DB_URL: mysql://${MYSQL_USER:-root}:${MYSQL_PASSWORD:?Vui lòng cấu hình MYSQL_PASSWORD trong .env}@${MYSQL_HOST:-mysql}:${MYSQL_PORT:-3306}/csm_discount
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
       ENABLE_TEST_DELAY: ${ENABLE_TEST_DELAY:-false}
+      SEED_SAMPLE_PROMOTIONS: ${SEED_SAMPLE_PROMOTIONS:-true}
       PRODUCT_SERVICE_URL: http://product-service:${PRODUCT_PORT:-3002}
       INVENTORY_SERVICE_URL: http://inventory-service:${INVENTORY_PORT:-3003}
     ports:
-      - "${DISCOUNT_PORT:-3007}:${DISCOUNT_PORT:-3007}"
+      - "127.0.0.1:${DISCOUNT_PORT:-3007}:${DISCOUNT_PORT:-3007}"
     depends_on:
       mysql:
         condition: service_healthy

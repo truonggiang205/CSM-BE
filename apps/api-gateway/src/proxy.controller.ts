@@ -1,8 +1,9 @@
-import { Controller, All, Get, Param, Req, Res, Next, HttpStatus } from '@nestjs/common';
+import { Controller, All, Get, Logger, Param, Req, Res, Next, HttpStatus } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { LockedUsersService } from './locked-users.service';
 import { JwtService } from '@nestjs/jwt';
 import axios from 'axios';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -26,6 +27,9 @@ const SERVICE_MAP: Record<string, string> = {
   combos: process.env.DISCOUNT_SERVICE_URL || 'http://localhost:3007',
   'spin-wheel': process.env.DISCOUNT_SERVICE_URL || 'http://localhost:3007',
 };
+
+/** Chờ service con tối đa 60 giây (dài hơn Saga đặt hàng) rồi trả lỗi thay vì treo kết nối */
+const PROXY_TIMEOUT_MS = 60_000;
 
 function isPublicEndpoint(method: string, pathUrl: string): boolean {
   const normPath = '/' + pathUrl.replace(/^\/?(api\/v1\/)?/, '');
@@ -148,6 +152,8 @@ export function isInternalOnlyPath(path: string): boolean {
 
 @Controller()
 export class ProxyController {
+  private readonly logger = new Logger('Gateway');
+
   constructor(
     private readonly jwtService: JwtService,
     private readonly lockedUsers: LockedUsersService,
@@ -311,6 +317,10 @@ export class ProxyController {
     delete headers['x-internal-secret'];
     // Đánh dấu request đi qua Gateway để service con tin các header x-user-* bên dưới
     headers['x-gateway-auth'] = process.env.INTERNAL_SECRET;
+    // Mã theo dõi: trả về cho client và chuyển xuống service để tra cùng một request trong log
+    const requestId = randomUUID();
+    headers['x-request-id'] = requestId;
+    res.setHeader('x-request-id', requestId);
 
     const isPublic = isPublicEndpoint(req.method, req.path);
     const authHeader = req.headers.authorization;
@@ -363,10 +373,15 @@ export class ProxyController {
         data: isMultipart ? req : (['GET', 'HEAD'].includes(req.method.toUpperCase()) ? undefined : req.body),
         params: req.query,
         headers,
+        timeout: PROXY_TIMEOUT_MS,
         maxBodyLength: Infinity,
         maxContentLength: Infinity,
         validateStatus: () => true, // Không throw exception nếu status >= 400
       });
+
+      if (response.status >= 500) {
+        this.logger.error(`[${requestId}] ${req.method} /${cleanPath} -> ${response.status} từ ${targetKey}`);
+      }
 
       const contentType = response.headers['content-type'];
       if (contentType) {
@@ -374,10 +389,11 @@ export class ProxyController {
       }
       return res.status(response.status).send(response.data);
     } catch (error: any) {
+      this.logger.error(`[${requestId}] ${req.method} /${cleanPath}: không gọi được ${targetKey} (${targetBaseUrl}): ${error?.message}`);
       return res.status(HttpStatus.BAD_GATEWAY).json({
         statusCode: HttpStatus.BAD_GATEWAY,
-        message: `API Gateway: Không thể kết nối tới Microservice (${targetKey}) tại ${targetBaseUrl}`,
-        error: error.message,
+        message: 'Dịch vụ tạm thời không phản hồi, vui lòng thử lại sau ít phút',
+        requestId,
       });
     }
   }

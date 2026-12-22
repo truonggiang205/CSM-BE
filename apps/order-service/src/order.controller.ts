@@ -63,6 +63,19 @@ function getExpiryCheckIntervalMs(): number {
 const UNPAID_ORDER_SQL =
   "(order.status = 'PENDING' OR (order.status = 'CONFIRMED' AND UPPER(COALESCE(order.payment_method, 'COD')) = 'COD'))";
 
+/** Đọc danh sách trạng thái cách nhau dấu phẩy, ví dụ CONFIRMED,PAID */
+function parseStatuses(raw: string): OrderStatus[] {
+  const valid = Object.values(OrderStatus);
+  const list = raw
+    .split(',')
+    .map((x) => x.trim().toUpperCase() as OrderStatus)
+    .filter((x) => valid.includes(x));
+  if (list.length === 0) {
+    throw new HttpException('Trạng thái đơn hàng không hợp lệ', HttpStatus.BAD_REQUEST);
+  }
+  return list;
+}
+
 @Controller('orders')
 export class OrderController implements OnModuleInit, OnModuleDestroy {
   private expiryTimer?: NodeJS.Timeout;
@@ -989,15 +1002,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     if (query.status) {
       where.status = query.status;
     } else if (query.statuses) {
-      const valid = Object.values(OrderStatus) as string[];
-      const list = query.statuses
-        .split(',')
-        .map((x) => x.trim().toUpperCase())
-        .filter((x) => valid.includes(x));
-      if (list.length === 0) {
-        throw new HttpException('Trạng thái đơn hàng không hợp lệ', HttpStatus.BAD_REQUEST);
-      }
-      where.status = In(list);
+      where.status = In(parseStatuses(query.statuses));
     }
 
     const [items, total] = await this.orderRepository.findAndCount({
@@ -1105,6 +1110,8 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     } else if (query.status) {
       // Lọc theo trạng thái
       qb.andWhere('order.status = :status', { status: query.status });
+    } else if (query.statuses) {
+      qb.andWhere('order.status IN (:...statuses)', { statuses: parseStatuses(query.statuses) });
     }
 
     qb.orderBy('order.created_at', 'DESC')
@@ -1147,6 +1154,36 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       counts.UNPAID += Number(row.unpaid) || 0;
     }
     return counts;
+  }
+
+  /**
+   * Số đơn, số đơn đã thu tiền và doanh thu theo từng ngày (giờ Việt Nam), cùng phạm vi chi nhánh với GET /orders.
+   * Trang Tổng quan vẽ biểu đồ từ đây nên không bị thiếu khi chuỗi có nhiều hơn 1000 đơn.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('stats/daily')
+  async getDailyStats(@Req() req: any, @Query() query: QueryOrderDto) {
+    // created_at lưu theo múi giờ của tiến trình (container chạy UTC), dời sang UTC+7 trước khi gom ngày
+    const vnShiftMinutes = 7 * 60 + new Date().getTimezoneOffset();
+    const day = `DATE_FORMAT(DATE_ADD(order.created_at, INTERVAL ${vnShiftMinutes} MINUTE), '%Y-%m-%d')`;
+    const paid = `order.status IN ('${OrderStatus.PAID}', '${OrderStatus.DELIVERING}', '${OrderStatus.SHIPPED}')`;
+
+    const rows: Array<{ day: string; orders: string; paidOrders: string; revenue: string }> =
+      await this.buildAdminOrderQuery(req, query)
+        .select(day, 'day')
+        .addSelect('COUNT(*)', 'orders')
+        .addSelect(`SUM(CASE WHEN ${paid} THEN 1 ELSE 0 END)`, 'paidOrders')
+        .addSelect(`SUM(CASE WHEN ${paid} THEN order.total_amount ELSE 0 END)`, 'revenue')
+        .groupBy(day)
+        .orderBy(day, 'ASC')
+        .getRawMany();
+
+    return rows.map((r) => ({
+      date: r.day,
+      orders: Number(r.orders) || 0,
+      paidOrders: Number(r.paidOrders) || 0,
+      revenue: Number(r.revenue) || 0,
+    }));
   }
 
   @Get('branch/:branchId/active-count')

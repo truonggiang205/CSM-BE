@@ -26,6 +26,12 @@ git fetch --quiet origin "$BRANCH"
 git checkout --quiet "$BRANCH"
 git reset --quiet --hard "origin/$BRANCH"   # .env không bị ảnh hưởng (đã gitignore)
 
+# Sao lưu trước khi cập nhật toàn bộ, vì image mới có thể chạy migration
+if [ "$#" -eq 0 ] && docker ps --format '{{.Names}}' | grep -qx csm-mysql; then
+  echo "==> Sao lưu database"
+  bash scripts/deploy/backup-db.sh
+fi
+
 echo "==> Kéo image mới từ GitHub Container Registry"
 "${COMPOSE[@]}" pull --quiet "$@"
 

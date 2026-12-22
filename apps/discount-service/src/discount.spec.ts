@@ -182,6 +182,37 @@ describe('DiscountService & DiscountController Unit Tests', () => {
     controller = module.get<DiscountController>(DiscountController);
   });
 
+  describe('Vòng quay: mỗi ngày một lượt, mã trúng chỉ chủ nhân dùng được', () => {
+    it('Mã có chủ: người khác và khách chưa đăng nhập bị từ chối, chủ nhân dùng được', async () => {
+      mockVouchers = [createMockVoucher({ code: 'CSM10K-AB12CD34', owner_user_id: 'winner', usage_limit: 1 })];
+      await expect(service.validateVoucher('CSM10K-AB12CD34', 100000, 'other')).rejects.toThrow('không thuộc tài khoản');
+      await expect(service.validateVoucher('CSM10K-AB12CD34', 100000)).rejects.toThrow('không thuộc tài khoản');
+      await expect(service.claimVoucher('CSM10K-AB12CD34', 'other', 'o1')).rejects.toThrow('không thuộc tài khoản');
+      expect((await service.validateVoucher('CSM10K-AB12CD34', 100000, 'winner')).valid).toBe(true);
+      expect(await service.getPublicVouchers('other')).toHaveLength(0);
+      expect(await service.getPublicVouchers()).toHaveLength(0);
+      expect(await service.getPublicVouchers('winner')).toHaveLength(1);
+    });
+
+    it('Hai lượt quay cùng lúc: lượt sau nhận 409 thay vì 500', async () => {
+      mockDataSource.transaction.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: 'ER_DUP_ENTRY' }));
+      await expect(service.spinWheel('u1')).rejects.toThrow(ConflictException);
+    });
+
+    it('Lượt trúng tạo mã riêng dùng một lần, gắn với người trúng', async () => {
+      const saved: any[] = [];
+      mockDataSource.transaction.mockImplementationOnce(async (cb: any) =>
+        cb({ create: (_: any, dto: any) => dto, save: async (e: any) => (saved.push(e), e) }),
+      );
+      const result = await service.spinWheel('u1');
+      expect(saved[0]).toMatchObject({ user_id: 'u1', voucher_code: result.voucherCode });
+      if (result.voucherCode) {
+        expect(result.voucherCode).toMatch(/-[0-9A-F]{8}$/);
+        expect(saved[1]).toMatchObject({ code: result.voucherCode, owner_user_id: 'u1', usage_limit: 1 });
+      }
+    });
+  });
+
   describe('3d. Kiểm tra dữ liệu khi tạo combo (FE#28)', () => {
     const baseCombo = {
       name: 'Combo Bữa Sáng',

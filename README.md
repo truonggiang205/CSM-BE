@@ -1,7 +1,7 @@
 # 🏪 CSM-BE: Backend hệ thống quản lý chuỗi cửa hàng tiện lợi
 
 > **CSM (Convenience Store Management)** là đồ án tốt nghiệp (Tiểu luận chuyên ngành) của **Nhóm 04**.
-> Hệ thống mô phỏng một chuỗi cửa hàng tiện lợi tại TP.HCM theo mô hình **O2O (Online to Offline)**: khách đặt hàng trên web, hệ thống chọn chi nhánh gần nhất còn hàng, nhân viên chi nhánh xác nhận, đóng gói và giao.
+> Hệ thống mô phỏng một chuỗi cửa hàng tiện lợi tại TP.HCM theo mô hình **O2O (Online to Offline)**: khách đặt hàng trên web, hệ thống gợi ý chi nhánh gần nhất và hiện tồn kho từng chi nhánh, nhân viên chi nhánh xác nhận, đóng gói và giao.
 
 Repo này chứa **backend** viết theo kiến trúc **microservices** bằng NestJS. Giao diện web nằm ở repo **[CSM-FE](https://github.com/truonggiang205/CSM-FE)**.
 

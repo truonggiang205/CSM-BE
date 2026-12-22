@@ -82,6 +82,8 @@ services:
     image: ${IMAGE_PREFIX:-ghcr.io/truonggiang205/csm}-discount-service:${IMAGE_TAG:-latest}
     build: !reset null
     ports: !reset []
+    environment:
+      SEED_SAMPLE_PROMOTIONS: "false"
     healthcheck:
       start_period: 180s
 
