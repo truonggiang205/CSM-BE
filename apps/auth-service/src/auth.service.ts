@@ -79,7 +79,8 @@ function isDuplicateEntryError(err: any): boolean {
   return err?.code === 'ER_DUP_ENTRY' || err?.driverError?.code === 'ER_DUP_ENTRY';
 }
 
-const PHONE_REGEX = /^(\+84|0)\d{9,10}$/;
+/** SĐT di động Việt Nam: 0 hoặc +84, theo sau là 9 chữ số không bắt đầu bằng 0 (trùng quy tắc ở trang thanh toán) */
+const PHONE_REGEX = /^(\+84|0)[1-9]\d{8}$/;
 
 /** Chuẩn hoá họ tên: bỏ khoảng trắng thừa; chuỗi rỗng => null */
 function normalizeName(value?: unknown): string | null {
@@ -127,7 +128,7 @@ export class AuthService {
     const full_name = normalizeName(body.fullName);
     const phone = normalizePhone(body.phone);
     if (phone && !PHONE_REGEX.test(phone)) {
-      throw new BadRequestException('Số điện thoại không hợp lệ (bắt đầu bằng 0 hoặc +84, 10–11 chữ số)');
+      throw new BadRequestException('Số điện thoại không hợp lệ (bắt đầu bằng 0 hoặc +84, theo sau là 9 chữ số)');
     }
 
     // Xác thực email bằng mã OTP đã gửi (bước POST /auth/register/send-otp)
@@ -394,7 +395,7 @@ export class AuthService {
     if (body.phone !== undefined) {
       const phone = normalizePhone(body.phone);
       if (phone && !PHONE_REGEX.test(phone)) {
-        throw new BadRequestException('Số điện thoại không hợp lệ (bắt đầu bằng 0 hoặc +84, 10–11 chữ số)');
+        throw new BadRequestException('Số điện thoại không hợp lệ (bắt đầu bằng 0 hoặc +84, theo sau là 9 chữ số)');
       }
       user.phone = phone;
     }
@@ -701,7 +702,7 @@ export class AuthService {
     assertPasswordBytes(body.password);
     const phone = normalizePhone(body.phone);
     if (phone && !PHONE_REGEX.test(phone)) {
-      throw new BadRequestException('Số điện thoại không hợp lệ (bắt đầu bằng 0 hoặc +84, 10–11 chữ số)');
+      throw new BadRequestException('Số điện thoại không hợp lệ (bắt đầu bằng 0 hoặc +84, theo sau là 9 chữ số)');
     }
 
     const email = body.email.trim().toLowerCase();
