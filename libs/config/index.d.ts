@@ -57,3 +57,6 @@ export interface ConnectRabbitOptions {
 export declare function connectRabbit(options: ConnectRabbitOptions): Promise<any>;
 export declare function assertEventsExchange(channel: any): Promise<void>;
 export declare function assertNotificationTopology(channel: any): Promise<void>;
+
+/** Tạo database trong chuỗi kết nối nếu chưa có (chạy trước khi khởi tạo TypeORM) */
+export function ensureDatabase(dbUrl?: string): Promise<void>;

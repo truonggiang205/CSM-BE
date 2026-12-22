@@ -912,6 +912,24 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    // Đơn online đã nhận tiền mà bị huỷ -> ghi vào sổ giao dịch là cần hoàn tiền cho khách
+    const wasPaidOnline =
+      (order.payment_method || 'COD').toUpperCase() !== 'COD' &&
+      (oldStatus === OrderStatus.PAID || oldStatus === OrderStatus.DELIVERING);
+    if (newStatus === OrderStatus.CANCELLED && wasPaidOnline) {
+      try {
+        await withRetry(() =>
+          axios.post(
+            `${PAYMENT_SERVICE_URL}/payments/refund-required`,
+            { orderId: order.id },
+            { headers: { 'x-internal-secret': process.env.INTERNAL_SECRET || '' }, timeout: 5000 },
+          ),
+        );
+      } catch (err: any) {
+        console.error(`[OrderService] Chưa ghi được yêu cầu hoàn tiền cho đơn ${order.id}:`, err?.message || err);
+      }
+    }
+
     // SAGA ROLLBACK: Hoàn lại lượt sử dụng voucher nếu đơn hàng bị huỷ
     if (newStatus === OrderStatus.CANCELLED) {
       if (order.voucher_code) {

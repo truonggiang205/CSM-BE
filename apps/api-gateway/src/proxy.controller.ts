@@ -129,6 +129,7 @@ const INTERNAL_ONLY_PATHS = [
   'inventory/release-stock',
   'inventory/return-stock',
   'inventory/open-reservations',
+  'payments/refund-required',
 ];
 
 /** So khớp không phân biệt hoa thường, bỏ gạch chéo thừa và ký tự mã hoá (Express cũng định tuyến như vậy) */

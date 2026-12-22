@@ -239,6 +239,8 @@ services:
       PORT: ${PAYMENT_PORT:-3005}
       PAYMENT_PORT: ${PAYMENT_PORT:-3005}
       NODE_ENV: ${NODE_ENV:-development}
+      DB_SYNC: ${DB_SYNC:-false}
+      PAYMENT_DB_URL: mysql://${MYSQL_USER:-root}:${MYSQL_PASSWORD:?Vui lòng cấu hình MYSQL_PASSWORD trong .env}@${MYSQL_HOST:-mysql}:${MYSQL_PORT:-3306}/csm_payment
       JWT_SECRET: ${JWT_SECRET:?Vui lòng cấu hình JWT_SECRET trong .env}
       PAYMENT_SIMULATION: ${PAYMENT_SIMULATION:-false}
       PAYMENT_SIMULATION_SECRET: ${PAYMENT_SIMULATION_SECRET:?Vui lòng cấu hình PAYMENT_SIMULATION_SECRET trong .env}
@@ -252,6 +254,9 @@ services:
       VNPAY_PAY_URL: ${VNPAY_PAY_URL:-https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
     ports:
       - "${PAYMENT_PORT:-3005}:${PAYMENT_PORT:-3005}"
+    depends_on:
+      mysql:
+        condition: service_healthy
     networks:
       - csm-network
     healthcheck:
