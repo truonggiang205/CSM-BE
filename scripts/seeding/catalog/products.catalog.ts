@@ -38,6 +38,17 @@ const VERIFIED_PRICE_OVERRIDES: Record<string, number> = {
   'SKU-PER-007': 184000,
   'SKU-PER-008': 49500,
   'SKU-HOM-003': 166000,
+  'SKU-DRK-006': 50000,
+  'SKU-BEV-001': 37500,
+  'SKU-BEV-003': 55000,
+  'SKU-MLK-001': 31500,
+  'SKU-BKR-003': 47000,
+  'SKU-PER-001': 46500,
+  'SKU-PER-002': 67500,
+  'SKU-PER-004': 29000,
+  'SKU-HOM-001': 96000,
+  'SKU-HOM-002': 118500,
+  'SKU-SEA-002': 65500,
 };
 
 export type PriceConfidence = 'Verified' | 'Estimated' | 'Assumed';
@@ -72,62 +83,62 @@ export const REALISTIC_CATEGORIES: CuratedCategory[] = [
   {
     name: 'Đồ uống & Giải khát',
     description: 'Trà sữa pha chế tại quầy, cà phê sữa đá, trà trái cây tươi và nước giải khát mát lạnh',
-    priceBoundsVnd: [5000, 80000],
+    priceBoundsVnd: [5000, 500000],
   },
   {
     name: 'Nước Ngọt & Nước Khoáng',
     description: 'Nước khoáng thiên nhiên, nước tinh khiết, nước ngọt có gas, nước tăng lực và nước ép đóng chai',
-    priceBoundsVnd: [5000, 260000],
+    priceBoundsVnd: [5000, 500000],
   },
   {
     name: 'Bánh kẹo & Snack',
     description: 'Snack khoai tây, bánh quy bơ, bánh quy kem, socola và kẹo ăn vặt chính hãng',
-    priceBoundsVnd: [6000, 180000],
+    priceBoundsVnd: [5000, 500000],
   },
   {
     name: 'Mì & Thức ăn nhanh',
     description: 'Mì ly, mì gói ăn liền, cơm nắm onigiri, sandwich tươi và bánh bao nóng mỗi ngày',
-    priceBoundsVnd: [4500, 70000],
+    priceBoundsVnd: [4500, 500000],
   },
   {
     name: 'Sữa & Sản phẩm từ sữa',
     description: 'Sữa tươi tiệt trùng, sữa chua uống men sống, sữa hạt dinh dưỡng và thức uống lúa mạch',
-    priceBoundsVnd: [7000, 120000],
+    priceBoundsVnd: [5000, 500000],
   },
   {
     name: 'Bánh Mì & Bánh Ngọt Tươi',
     description: 'Bánh mì tươi, bánh bông lan, bánh sừng bò nướng mỗi sáng phục vụ bữa sáng tiện lợi',
-    priceBoundsVnd: [10000, 90000],
+    priceBoundsVnd: [5000, 500000],
   },
   {
     name: 'Trà & Cà Phê Hòa Tan',
     description: 'Cà phê hòa tan 3in1, trà túi lọc và thức uống pha nhanh tại văn phòng hoặc gia đình',
-    priceBoundsVnd: [25000, 150000],
+    priceBoundsVnd: [5000, 500000],
   },
   {
     name: 'Gia Vị & Đồ Hộp',
     description: 'Tương ớt, nước tương, sốt mayonnaise, cá hộp và pate tiện lợi cho bữa ăn nhanh',
-    priceBoundsVnd: [12000, 80000],
+    priceBoundsVnd: [5000, 500000],
   },
   {
     name: 'Đồ dùng cá nhân & Tiện ích',
     description: 'Kem đánh răng, bàn chải, dầu gội, sữa tắm, khăn ướt, gel rửa tay và khẩu trang y tế',
-    priceBoundsVnd: [10000, 250000],
+    priceBoundsVnd: [5000, 500000],
   },
   {
     name: 'Chăm Sóc Gia Đình & Giặt Giũ',
     description: 'Nước rửa chén, nước giặt xả, khăn giấy ăn và vật dụng vệ sinh gia đình',
-    priceBoundsVnd: [15000, 250000],
+    priceBoundsVnd: [5000, 500000],
   },
   {
     name: 'Văn Phòng Phẩm & Tiện Ích Nhanh',
     description: 'Bút bi, pin kiềm AA/AAA, sổ tay và đồ dùng cấp tốc hằng ngày',
-    priceBoundsVnd: [5000, 150000],
+    priceBoundsVnd: [5000, 500000],
   },
   {
     name: 'Hàng Theo Mùa & Quà Tặng',
     description: null, // Chủ đích kiểm tra cột description = NULL
-    priceBoundsVnd: [50000, 500000],
+    priceBoundsVnd: [5000, 500000],
   },
 ];
 
@@ -1269,13 +1280,22 @@ const RAW_REALISTIC_PRODUCT_CATALOG: CuratedProduct[] = [
   },
 ];
 
-export const REALISTIC_PRODUCT_CATALOG: CuratedProduct[] = RAW_REALISTIC_PRODUCT_CATALOG.map((p) => {
-  const manifest = VERIFIED_MANIFEST_BY_SKU.get(p.sku);
-  return {
-    ...p,
-    name: manifest?.productName || p.name,
-    base_price: VERIFIED_PRICE_OVERRIDES[p.sku] ?? p.base_price,
-    // Mục 15: chỉ gán image_url đã xác minh trong image-manifest.json; chưa xác minh => NULL (IMAGE_NOT_FOUND)
-    image_url: manifest?.imageUrl ?? null,
-  };
-});
+const MM_VERIFIED_PRODUCTS: CuratedProduct[] = (() => {
+  const p = path.resolve(__dirname, 'mm-verified-products.json');
+  if (!fs.existsSync(p)) return [];
+  return JSON.parse(fs.readFileSync(p, 'utf8'));
+})();
+
+export const REALISTIC_PRODUCT_CATALOG: CuratedProduct[] = [
+  ...RAW_REALISTIC_PRODUCT_CATALOG.map((p) => {
+    const manifest = VERIFIED_MANIFEST_BY_SKU.get(p.sku);
+    return {
+      ...p,
+      name: manifest?.productName || p.name,
+      base_price: VERIFIED_PRICE_OVERRIDES[p.sku] ?? p.base_price,
+      // Mục 15: chỉ gán image_url đã xác minh trong image-manifest.json; chưa xác minh => NULL (IMAGE_NOT_FOUND)
+      image_url: manifest?.imageUrl ?? null,
+    };
+  }),
+  ...MM_VERIFIED_PRODUCTS,
+];

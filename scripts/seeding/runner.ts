@@ -22,10 +22,12 @@ async function runComprehensiveSeed() {
   const entries = Object.entries(ds) as Array<[keyof typeof ds, (typeof ds)[keyof typeof ds]]>;
 
   try {
-    console.log('🔌 Đang kết nối 6 cơ sở dữ liệu MySQL...');
+    console.log('🔌 Đang kết nối và đồng bộ migration cho 6 cơ sở dữ liệu MySQL...');
     for (const [name, dataSource] of entries) {
       await dataSource.initialize();
-      console.log(`   ✅ Đã kết nối: ${name}`);
+      const ran = await dataSource.runMigrations();
+      const migMsg = ran.length > 0 ? ` (+${ran.length} migration)` : ' (schema đã đồng bộ)';
+      console.log(`   ✅ Đã kết nối: ${name}${migMsg}`);
     }
 
     const ctx = createSeedContext(ds, profile);

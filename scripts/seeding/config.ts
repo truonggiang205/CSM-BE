@@ -83,13 +83,14 @@ export function requireEnv(name: string): string {
   return val;
 }
 
-function buildMySqlDataSource(urlEnv: string, entities: any[]): DataSource {
+function buildMySqlDataSource(urlEnv: string, entities: any[], migrationsGlob?: string): DataSource {
   const url = requireEnv(urlEnv);
   const hasSsl = url.includes('ssl-mode=REQUIRED');
   return new DataSource({
     type: 'mysql',
     url,
     entities,
+    migrations: migrationsGlob ? [migrationsGlob] : [],
     synchronize: false,
     logging: false,
     ssl: hasSsl ? { rejectUnauthorized: false } : false,
@@ -105,41 +106,59 @@ export interface AllDataSources {
   notification: DataSource;
 }
 
+const migrationsPath = (serviceDir: string) =>
+  path.resolve(__dirname, `../../apps/${serviceDir}/src/migrations/*{.ts,.js}`);
+
 export function createAllDataSources(): AllDataSources {
   return {
-    auth: buildMySqlDataSource('AUTH_DB_URL', [User, RefreshToken, EmailVerification]),
-    product: buildMySqlDataSource('PRODUCT_DB_URL', [
-      Category,
-      Product,
-      Banner,
-      Announcement,
-      HomeLayout,
-      HomeSection,
-      HomeSectionItem,
-      WishlistItem,
-    ]),
-    inventory: buildMySqlDataSource('INVENTORY_DB_URL', [Branch, Stock, StockTransaction]),
-    order: buildMySqlDataSource('ORDER_DB_URL', [
-      Order,
-      OrderItem,
-      OrderReview,
-      OutboxEvent,
-      StoreSetting,
-    ]),
-    discount: buildMySqlDataSource('DISCOUNT_DB_URL', [
-      Voucher,
-      VoucherUsage,
-      FlashSaleCampaign,
-      FlashSaleItem,
-      FlashSalePurchase,
-      Combo,
-      ComboItem,
-      SpinHistory,
-    ]),
-    notification: buildMySqlDataSource('NOTIFICATION_DB_URL', [
-      Notification,
-      NewsletterSubscriber,
-    ]),
+    auth: buildMySqlDataSource(
+      'AUTH_DB_URL',
+      [User, RefreshToken, EmailVerification],
+      migrationsPath('auth-service'),
+    ),
+    product: buildMySqlDataSource(
+      'PRODUCT_DB_URL',
+      [
+        Category,
+        Product,
+        Banner,
+        Announcement,
+        HomeLayout,
+        HomeSection,
+        HomeSectionItem,
+        WishlistItem,
+      ],
+      migrationsPath('product-service'),
+    ),
+    inventory: buildMySqlDataSource(
+      'INVENTORY_DB_URL',
+      [Branch, Stock, StockTransaction],
+      migrationsPath('inventory-service'),
+    ),
+    order: buildMySqlDataSource(
+      'ORDER_DB_URL',
+      [Order, OrderItem, OrderReview, OutboxEvent, StoreSetting],
+      migrationsPath('order-service'),
+    ),
+    discount: buildMySqlDataSource(
+      'DISCOUNT_DB_URL',
+      [
+        Voucher,
+        VoucherUsage,
+        FlashSaleCampaign,
+        FlashSaleItem,
+        FlashSalePurchase,
+        Combo,
+        ComboItem,
+        SpinHistory,
+      ],
+      migrationsPath('discount-service'),
+    ),
+    notification: buildMySqlDataSource(
+      'NOTIFICATION_DB_URL',
+      [Notification, NewsletterSubscriber],
+      migrationsPath('notification-service'),
+    ),
   };
 }
 
