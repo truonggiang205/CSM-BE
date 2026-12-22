@@ -5,18 +5,19 @@ import {
   Param,
   Body,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   UseGuards,
   Query,
   Headers,
 } from '@nestjs/common';
-import { requireEnv } from '@csm/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, In } from 'typeorm';
+import { Repository, DataSource, EntityManager, In } from 'typeorm';
 import { Stock } from './entities/stock.entity';
 import { Branch } from './entities/branch.entity';
 import { StockTransaction, TransactionType } from './entities/stock-transaction.entity';
 import { RolesGuard } from './guards/roles.guard';
+import { InternalOnlyGuard } from './guards/internal-only.guard';
 import { Roles } from './decorators/roles.decorator';
 import {
   AddStockDto,
@@ -25,8 +26,12 @@ import {
   ReleaseStockDto,
 } from './dto/stock-operation.dto';
 
-@Controller('inventory')
+/** Luôn khoá các dòng tồn kho theo cùng một thứ tự để hai đơn mua chéo (A,B và B,A) không deadlock */
+function sortByProduct<T extends { productId: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => (a.productId < b.productId ? -1 : a.productId > b.productId ? 1 : 0));
+}
 
+@Controller('inventory')
 @UseGuards(RolesGuard)
 export class InventoryController {
   constructor(
@@ -38,6 +43,13 @@ export class InventoryController {
     private readonly stockTxRepository: Repository<StockTransaction>,
     private readonly dataSource: DataSource,
   ) {}
+
+  /** Tìm bút toán kho của một đơn; gọi sau khi đã khoá dòng tồn kho */
+  private findTx(manager: EntityManager, referenceId: string, stockId: string, type: TransactionType) {
+    return manager.findOne(StockTransaction, {
+      where: { reference_id: referenceId, stock_id: stockId, type },
+    });
+  }
 
   @Get('health')
   getHealth() {
@@ -78,6 +90,41 @@ export class InventoryController {
       where,
       order: { created_at: 'ASC' },
     });
+  }
+
+  /**
+   * Các lượt giữ hàng còn treo (đã RESERVE, chưa trừ kho và chưa nhả) lâu hơn `olderThanMinutes`.
+   * Order-service dùng để dọn hàng bị giữ khi tiến trình đặt hàng dừng giữa chừng.
+   */
+  @UseGuards(InternalOnlyGuard)
+  @Get('open-reservations')
+  async getOpenReservations(@Query('olderThanMinutes') olderThanMinutes?: string) {
+    const minutes = Math.max(1, Number(olderThanMinutes) || 10);
+    const rows = await this.stockTxRepository
+      .createQueryBuilder('r')
+      .innerJoin(Stock, 's', 's.id = r.stock_id')
+      .select('r.reference_id', 'referenceId')
+      .addSelect('s.branch_id', 'branchId')
+      .addSelect('s.product_id', 'productId')
+      .addSelect('r.quantity', 'quantity')
+      .where('r.type = :reserve', { reserve: TransactionType.RESERVE })
+      .andWhere('r.reference_id IS NOT NULL')
+      .andWhere('r.created_at < DATE_SUB(NOW(), INTERVAL :minutes MINUTE)', { minutes })
+      .andWhere(
+        'NOT EXISTS (SELECT 1 FROM stock_transactions d WHERE d.reference_id = r.reference_id AND d.stock_id = r.stock_id AND d.type IN (:...done))',
+        { done: [TransactionType.OUT, TransactionType.CANCEL_RESERVE] },
+      )
+      .orderBy('r.created_at', 'ASC')
+      .limit(500)
+      .getRawMany();
+
+    const byOrder = new Map<string, { referenceId: string; branchId: string; items: Array<{ productId: string; quantity: number }> }>();
+    for (const row of rows) {
+      const entry = byOrder.get(row.referenceId) || { referenceId: row.referenceId, branchId: row.branchId, items: [] };
+      entry.items.push({ productId: row.productId, quantity: Number(row.quantity) });
+      byOrder.set(row.referenceId, entry);
+    }
+    return Array.from(byOrder.values());
   }
 
   @Get('branch/:branchId')
@@ -161,6 +208,7 @@ export class InventoryController {
   }
 
   // 1. SAGA - Bước 1: Giữ hàng tạm thời (Reserve Stock) - Idempotent theo referenceId + stock_id
+  @UseGuards(InternalOnlyGuard)
   @Post('reserve-stock')
   async reserveStock(@Body() body: ReserveStockDto) {
     const { branchId, items, referenceId } = body;
@@ -173,7 +221,7 @@ export class InventoryController {
     try {
       let alreadyHandledCount = 0;
 
-      for (const item of items) {
+      for (const item of sortByProduct(items)) {
         // Sử dụng pessimistic_write để lock dòng record, chống race condition
         const stock = await queryRunner.manager.findOne(Stock, {
           where: { branch_id: branchId, product_id: item.productId },
@@ -185,18 +233,12 @@ export class InventoryController {
         }
 
         // KIỂM TRA IDEMPOTENCY SAU KHI ĐÃ LOCK PESSIMISTIC_WRITE
-        if (referenceId) {
-          const existingTx = await queryRunner.manager.findOne(StockTransaction, {
-            where: {
-              reference_id: referenceId,
-              stock_id: stock.id,
-              type: TransactionType.RESERVE,
-            },
-          });
-          if (existingTx) {
-            alreadyHandledCount++;
-            continue;
-          }
+        if (await this.findTx(queryRunner.manager, referenceId, stock.id, TransactionType.CANCEL_RESERVE)) {
+          throw new ConflictException('Đơn hàng này đã được nhả hàng, không thể giữ lại');
+        }
+        if (await this.findTx(queryRunner.manager, referenceId, stock.id, TransactionType.RESERVE)) {
+          alreadyHandledCount++;
+          continue;
         }
 
         const available = stock.quantity - stock.reserved_quantity;
@@ -248,6 +290,7 @@ export class InventoryController {
   }
 
   // 2. SAGA - Bước 2: Xác nhận thanh toán thành công, trừ kho chính thức (Confirm Deduct) - Idempotent
+  @UseGuards(InternalOnlyGuard)
   @Post('confirm-deduct')
   async confirmDeductStock(@Body() body: ConfirmDeductStockDto) {
     const { branchId, items, referenceId } = body;
@@ -259,7 +302,7 @@ export class InventoryController {
     try {
       let alreadyHandledCount = 0;
 
-      for (const item of items) {
+      for (const item of sortByProduct(items)) {
         const stock = await queryRunner.manager.findOne(Stock, {
           where: { branch_id: branchId, product_id: item.productId },
           lock: { mode: 'pessimistic_write' },
@@ -270,34 +313,30 @@ export class InventoryController {
         }
 
         // KIỂM TRA IDEMPOTENCY SAU KHI ĐÃ LOCK PESSIMISTIC_WRITE
-        if (referenceId) {
-          const existingTx = await queryRunner.manager.findOne(StockTransaction, {
-            where: {
-              reference_id: referenceId,
-              stock_id: stock.id,
-              type: TransactionType.OUT,
-            },
-          });
-          if (existingTx) {
-            alreadyHandledCount++;
-            continue;
-          }
+        if (await this.findTx(queryRunner.manager, referenceId, stock.id, TransactionType.OUT)) {
+          alreadyHandledCount++;
+          continue;
         }
-
-        if (stock.reserved_quantity < item.quantity) {
+        // Đơn đã nhả hàng (khách huỷ hoặc quá hạn) thì không được trừ: phần đang giữ là của đơn khác
+        if (await this.findTx(queryRunner.manager, referenceId, stock.id, TransactionType.CANCEL_RESERVE)) {
+          throw new ConflictException('Đơn hàng đã được huỷ giữ hàng, không thể trừ kho');
+        }
+        const reserveTx = await this.findTx(queryRunner.manager, referenceId, stock.id, TransactionType.RESERVE);
+        if (!reserveTx || stock.reserved_quantity < reserveTx.quantity) {
           throw new BadRequestException(`Số lượng đang giữ (reserved) không đủ để trừ cho sản phẩm ID ${item.productId}`);
         }
 
-        // Giảm cả tồn kho thực tế và tồn kho đang giữ
-        stock.quantity -= item.quantity;
-        stock.reserved_quantity -= item.quantity;
+        // Giảm cả tồn kho thực tế và tồn kho đang giữ, đúng bằng số đơn này đã giữ
+        const quantity = reserveTx.quantity;
+        stock.quantity -= quantity;
+        stock.reserved_quantity -= quantity;
         const savedStock = await queryRunner.manager.save(stock);
 
         // Ghi bản ghi StockTransaction OUT trong CÙNG DB transaction
         const tx = queryRunner.manager.create(StockTransaction, {
           stock_id: savedStock.id,
           type: TransactionType.OUT,
-          quantity: item.quantity,
+          quantity,
           reference_id: referenceId || undefined,
         });
         await queryRunner.manager.save(tx);
@@ -330,6 +369,7 @@ export class InventoryController {
   }
 
   // 3. SAGA - Rollback: Hủy giữ hàng (Release Stock) - Idempotent
+  @UseGuards(InternalOnlyGuard)
   @Post('release-stock')
   async releaseStock(@Body() body: ReleaseStockDto) {
     const { branchId, items, referenceId } = body;
@@ -342,40 +382,39 @@ export class InventoryController {
     try {
       let alreadyHandledCount = 0;
 
-      for (const item of items) {
+      for (const item of sortByProduct(items)) {
         const stock = await queryRunner.manager.findOne(Stock, {
           where: { branch_id: branchId, product_id: item.productId },
           lock: { mode: 'pessimistic_write' },
         });
 
+        if (!stock) continue;
+
         // KIỂM TRA IDEMPOTENCY SAU KHI ĐÃ LOCK PESSIMISTIC_WRITE
-        if (referenceId && stock) {
-          const existingTx = await queryRunner.manager.findOne(StockTransaction, {
-            where: {
-              reference_id: referenceId,
-              stock_id: stock.id,
-              type: TransactionType.CANCEL_RESERVE,
-            },
-          });
-          if (existingTx) {
-            alreadyHandledCount++;
-            continue;
-          }
+        if (await this.findTx(queryRunner.manager, referenceId, stock.id, TransactionType.CANCEL_RESERVE)) {
+          alreadyHandledCount++;
+          continue;
         }
+        // Đơn đã trừ kho chính thức (vừa thanh toán xong): không còn gì để nhả, phải dùng return-stock
+        if (await this.findTx(queryRunner.manager, referenceId, stock.id, TransactionType.OUT)) {
+          throw new ConflictException('Đơn hàng đã được trừ kho, không thể nhả hàng');
+        }
+        // Đơn chưa từng giữ món này thì không được đụng vào phần giữ của đơn khác
+        const reserveTx = await this.findTx(queryRunner.manager, referenceId, stock.id, TransactionType.RESERVE);
+        if (!reserveTx) continue;
 
-        if (stock && stock.reserved_quantity >= item.quantity) {
-          stock.reserved_quantity -= item.quantity;
-          const savedStock = await queryRunner.manager.save(stock);
+        stock.reserved_quantity = Math.max(0, stock.reserved_quantity - reserveTx.quantity);
+        const savedStock = await queryRunner.manager.save(stock);
 
-          // Ghi bản ghi CANCEL_RESERVE trong CÙNG DB transaction
-          const tx = queryRunner.manager.create(StockTransaction, {
+        // Ghi bản ghi CANCEL_RESERVE trong CÙNG DB transaction
+        await queryRunner.manager.save(
+          queryRunner.manager.create(StockTransaction, {
             stock_id: savedStock.id,
             type: TransactionType.CANCEL_RESERVE,
-            quantity: item.quantity,
-            reference_id: referenceId || undefined,
-          });
-          await queryRunner.manager.save(tx);
-        }
+            quantity: reserveTx.quantity,
+            reference_id: referenceId,
+          }),
+        );
       }
 
       await queryRunner.commitTransaction();
@@ -406,15 +445,10 @@ export class InventoryController {
 
   // 4. SAGA - Bù trừ sau khi đã trừ kho: Hoàn kho khi huỷ đơn CONFIRMED / PAID - Idempotent
   // Chỉ hoàn đúng phần đã thực sự trừ (có giao dịch OUT cùng referenceId) và chỉ cho gọi nội bộ.
+  @UseGuards(InternalOnlyGuard)
   @Post('return-stock')
-  async returnStock(@Body() body: ReleaseStockDto, @Headers('x-internal-secret') secret?: string) {
-    if (!secret || secret !== requireEnv('INTERNAL_SECRET')) {
-      throw new ForbiddenException('Endpoint chỉ cho phép gọi nội bộ');
-    }
+  async returnStock(@Body() body: ReleaseStockDto) {
     const { branchId, items, referenceId } = body;
-    if (!referenceId) {
-      throw new BadRequestException('Thiếu referenceId (mã đơn hàng) để hoàn kho');
-    }
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -424,7 +458,7 @@ export class InventoryController {
       let returnedCount = 0;
       let alreadyHandledCount = 0;
 
-      for (const item of items) {
+      for (const item of sortByProduct(items)) {
         const stock = await queryRunner.manager.findOne(Stock, {
           where: { branch_id: branchId, product_id: item.productId },
           lock: { mode: 'pessimistic_write' },

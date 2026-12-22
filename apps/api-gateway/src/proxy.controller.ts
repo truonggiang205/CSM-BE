@@ -115,6 +115,34 @@ function isPublicEndpoint(method: string, pathUrl: string): boolean {
   return false;
 }
 
+/** Endpoint chỉ dành cho service gọi nhau; service con vẫn tự kiểm tra x-internal-secret, đây là lớp chặn thứ hai */
+const INTERNAL_ONLY_PATHS = [
+  'vouchers/claim',
+  'vouchers/release',
+  'flash-sales/claim',
+  'flash-sales/release',
+  'combos/claim',
+  'combos/record-purchase',
+  'combos/rollback-purchase',
+  'inventory/reserve-stock',
+  'inventory/confirm-deduct',
+  'inventory/release-stock',
+  'inventory/return-stock',
+  'inventory/open-reservations',
+];
+
+/** So khớp không phân biệt hoa thường, bỏ gạch chéo thừa và ký tự mã hoá (Express cũng định tuyến như vậy) */
+export function isInternalOnlyPath(path: string): boolean {
+  let normalized = path;
+  try {
+    normalized = decodeURIComponent(path);
+  } catch {
+    // đường dẫn mã hoá sai: so khớp trên chuỗi gốc
+  }
+  normalized = normalized.toLowerCase().replace(/\/{2,}/g, '/');
+  return INTERNAL_ONLY_PATHS.some((p) => normalized.includes(p));
+}
+
 @Controller()
 export class ProxyController {
   constructor(private readonly jwtService: JwtService) {}
@@ -256,18 +284,8 @@ export class ProxyController {
       });
     }
 
-    // Chặn tuyệt đối client gọi các endpoint nội bộ của voucher qua Gateway
-    if (
-      cleanPath.includes('vouchers/claim') ||
-      cleanPath.includes('vouchers/release') ||
-      cleanPath.includes('discounts/vouchers/claim') ||
-      cleanPath.includes('discounts/vouchers/release') ||
-      cleanPath.includes('flash-sales/claim') ||
-      cleanPath.includes('combos/claim') ||
-      cleanPath.includes('combos/record-purchase') ||
-      cleanPath.includes('combos/rollback-purchase') ||
-      cleanPath.includes('flash-sales/release')
-    ) {
+    // Chặn tuyệt đối client gọi các endpoint nội bộ (voucher, suất khuyến mãi, tồn kho) qua Gateway
+    if (isInternalOnlyPath(cleanPath)) {
       return res.status(HttpStatus.FORBIDDEN).json({
         statusCode: HttpStatus.FORBIDDEN,
         message: 'Cấm truy cập: Endpoint nội bộ chỉ được phép gọi giữa các microservices',
