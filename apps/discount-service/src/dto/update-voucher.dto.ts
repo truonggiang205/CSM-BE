@@ -1,8 +1,9 @@
 import { IsString, IsOptional, IsEnum, IsNumber, Min, IsDateString, IsBoolean } from 'class-validator';
 import { DiscountType } from '../entities/voucher.entity';
+import { VoucherConditionsDto } from './voucher-conditions.dto';
 
 /** Chỉnh sửa voucher — mọi trường đều không bắt buộc, chỉ gửi trường cần đổi. */
-export class UpdateVoucherDto {
+export class UpdateVoucherDto extends VoucherConditionsDto {
   @IsString()
   @IsOptional()
   code?: string;

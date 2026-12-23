@@ -5,6 +5,18 @@ export enum DiscountType {
   PERCENTAGE = 'PERCENTAGE',     // Giảm theo % (VD: giảm 10%)
 }
 
+/** Phạm vi áp dụng của voucher */
+export enum VoucherScope {
+  ALL = 'ALL',           // Toàn đơn hàng
+  PRODUCT = 'PRODUCT',   // Chỉ các sản phẩm được chọn
+  CATEGORY = 'CATEGORY', // Chỉ các nhóm sản phẩm (danh mục) được chọn
+}
+
+export interface VoucherScopeTarget {
+  id: string;
+  name: string; // Tên lúc tạo voucher, chỉ để hiển thị
+}
+
 @Entity('vouchers')
 @Index(['is_active', 'start_date', 'end_date'])
 export class Voucher {
@@ -54,6 +66,20 @@ export class Voucher {
   @Index()
   @Column({ type: 'varchar', length: 100, nullable: true })
   owner_user_id?: string | null;
+
+  @Column({ type: 'varchar', length: 20, default: VoucherScope.ALL })
+  scope?: VoucherScope;
+
+  /** Sản phẩm hoặc nhóm sản phẩm được áp dụng (theo scope); null khi scope = ALL */
+  @Column({ type: 'json', nullable: true })
+  scope_targets?: VoucherScopeTarget[] | null;
+
+  /** Khung giờ áp dụng mỗi ngày (HH:mm, giờ Việt Nam); null = cả ngày */
+  @Column({ type: 'varchar', length: 5, nullable: true })
+  daily_start_time?: string | null;
+
+  @Column({ type: 'varchar', length: 5, nullable: true })
+  daily_end_time?: string | null;
 
   @CreateDateColumn()
   created_at: Date;

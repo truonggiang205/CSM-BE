@@ -28,7 +28,7 @@ describe('DiscountController - định danh khách không lấy từ client', ()
     expect(service.getSpinStatus).toHaveBeenCalledWith(undefined);
 
     await controller.validateVoucher({ code: 'CSM20K', orderValue: 100000, userId: 'victim' } as any, { headers: {} });
-    expect(service.validateVoucher).toHaveBeenCalledWith('CSM20K', 100000, undefined, undefined);
+    expect(service.validateVoucher).toHaveBeenCalledWith('CSM20K', 100000, undefined, undefined, undefined);
   });
 
   it('Đã đăng nhập -> luôn dùng id trong token, kể cả khi gửi userId khác', async () => {
@@ -42,7 +42,7 @@ describe('DiscountController - định danh khách không lấy từ client', ()
 
   it('order-service gọi nội bộ (x-internal-secret) -> được truyền userId của khách đặt đơn', async () => {
     const req = { headers: { 'x-internal-secret': INTERNAL } };
-    await controller.validateVoucher({ code: 'CSM20K', orderValue: 100000, userId: 'buyer', shippingFee: 15000 } as any, req);
-    expect(service.validateVoucher).toHaveBeenCalledWith('CSM20K', 100000, 'buyer', 15000);
+    await controller.validateVoucher({ code: 'CSM20K', orderValue: 100000, userId: 'buyer', shippingFee: 15000, items: [{ productId: 'coca', amount: 100000 }] } as any, req);
+    expect(service.validateVoucher).toHaveBeenCalledWith('CSM20K', 100000, 'buyer', 15000, [{ productId: 'coca', amount: 100000 }]);
   });
 });

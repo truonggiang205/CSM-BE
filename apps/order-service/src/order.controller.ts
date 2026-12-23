@@ -313,6 +313,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       productName: string;
       price: number;
       quantity: number;
+      categoryId?: string | null;
       itemType: 'PRODUCT' | 'COMBO';
       comboId: string | null;
       comboItemsSnapshot: Array<{ productId: string; productName: string; quantity: number }> | null;
@@ -351,6 +352,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
           productName: name,
           price,
           quantity,
+          categoryId: product.category?.id ?? null,
           itemType: 'PRODUCT' as const,
           comboId: null as string | null,
           comboItemsSnapshot: null as Array<{ productId: string; productName: string; quantity: number }> | null,
@@ -538,6 +540,12 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
             orderValue: subtotal,
             userId: userId.toString(),
             shippingFee: shippingFee,
+            // Voucher theo sản phẩm / nhóm sản phẩm chỉ tính trên món lẻ, combo đã có giá ưu đãi riêng
+            items: verifiedRegularItems.map((i) => ({
+              productId: i.productId,
+              categoryId: i.categoryId,
+              amount: i.price * i.quantity,
+            })),
           },
           { headers: { 'x-internal-secret': process.env.INTERNAL_SECRET || '' }, timeout: 5000 },
         );

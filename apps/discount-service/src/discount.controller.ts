@@ -79,6 +79,7 @@ export class DiscountController {
       dto.orderValue,
       resolveUserId(req, dto.userId),
       dto.shippingFee,
+      dto.items,
     );
   }
 

@@ -1,4 +1,4 @@
-import { Voucher, DiscountType } from '../../../apps/discount-service/src/entities/voucher.entity';
+import { Voucher, DiscountType, VoucherScope } from '../../../apps/discount-service/src/entities/voucher.entity';
 import { Combo } from '../../../apps/discount-service/src/entities/combo.entity';
 import { ComboItem } from '../../../apps/discount-service/src/entities/combo-item.entity';
 import { FlashSaleCampaign } from '../../../apps/discount-service/src/entities/flash-sale-campaign.entity';
@@ -145,6 +145,60 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
         is_freeship: isFreeship,
         is_active: !isInactive,
       });
+    }
+
+    // Mã theo sản phẩm, theo nhóm sản phẩm và theo khung giờ trong ngày
+    const drinks = ['Đồ uống & Giải khát', 'Nước Ngọt & Nước Khoáng']
+      .map((name) => ctx.categoriesByName.get(name))
+      .filter((c) => c !== undefined);
+    const featured = ctx.activeProducts[0];
+    const scopedBase = {
+      min_order_value: 0,
+      usage_limit: 300,
+      max_usage_per_user: 3,
+      used_count: 0,
+      start_date: daysFromNow(-1),
+      end_date: daysFromNow(60),
+      is_freeship: false,
+      is_active: true,
+    };
+    if (featured) {
+      coreVouchers.push({
+        ...scopedBase,
+        code: 'MONNGON5K',
+        description: `Giảm 5.000đ khi mua ${featured.name}`.slice(0, 255),
+        discount_type: DiscountType.FIXED_AMOUNT,
+        discount_value: 5000,
+        scope: VoucherScope.PRODUCT,
+        scope_targets: [{ id: featured.id, name: featured.name }],
+      });
+    }
+    if (drinks.length > 0) {
+      const scope_targets = drinks.map((c) => ({ id: c.id, name: c.name }));
+      coreVouchers.push(
+        {
+          ...scopedBase,
+          code: 'DOUONG10',
+          description: 'Giảm 10% các món nước, tối đa 20.000đ',
+          discount_type: DiscountType.PERCENTAGE,
+          discount_value: 10,
+          max_discount_amount: 20000,
+          scope: VoucherScope.CATEGORY,
+          scope_targets,
+        },
+        {
+          ...scopedBase,
+          code: 'GIOCHIEU20',
+          description: 'Giảm 20% các món nước từ 14:00 đến 16:00 mỗi ngày',
+          discount_type: DiscountType.PERCENTAGE,
+          discount_value: 20,
+          max_discount_amount: 20000,
+          scope: VoucherScope.CATEGORY,
+          scope_targets,
+          daily_start_time: '14:00',
+          daily_end_time: '16:00',
+        },
+      );
     }
 
     const existingVouchers = await voucherRepo.find();
