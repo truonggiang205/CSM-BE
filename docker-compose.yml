@@ -288,7 +288,7 @@ services:
       RABBITMQ_MAX_RETRIES: ${RABBITMQ_MAX_RETRIES:-5}
       # Email cập nhật đơn hàng cho khách, dùng chung SMTP_* với email OTP (bỏ trống = chỉ thông báo trên web)
       ORDER_EMAIL_ENABLED: ${ORDER_EMAIL_ENABLED:-true}
-      ORDER_EMAIL_SKIP_DOMAINS: ${ORDER_EMAIL_SKIP_DOMAINS:-csm.vn,example.com}
+      ORDER_EMAIL_SKIP_DOMAINS: ${ORDER_EMAIL_SKIP_DOMAINS:-csm.vn,example.com,example.net,example.org}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURE: ${SMTP_SECURE:-}

@@ -14,7 +14,7 @@ const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
 const MAX_AGE_MS = 24 * 60 * 60_000;
 const HTTP_TIMEOUT_MS = 5_000;
 /** Tên miền của tài khoản demo / test, không có hộp thư thật: gửi tới sẽ bị trả lại hoặc nhầm người */
-const DEFAULT_SKIP_DOMAINS = 'csm.vn,example.com';
+const DEFAULT_SKIP_DOMAINS = 'csm.vn,example.com,example.net,example.org';
 
 const DEFAULT_STORE_CONTACT: StoreContact = {
   storeName: 'CSM Convenience Store',
