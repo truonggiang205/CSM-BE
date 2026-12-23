@@ -1,7 +1,8 @@
 import { IsNotEmpty, IsString, IsEnum, IsNumber, Min, Max, MaxLength, IsOptional, IsDateString, IsBoolean, IsInt } from 'class-validator';
 import { DiscountType } from '../entities/voucher.entity';
+import { VoucherConditionsDto } from './voucher-conditions.dto';
 
-export class CreateVoucherDto {
+export class CreateVoucherDto extends VoucherConditionsDto {
   @IsString()
   @IsNotEmpty({ message: 'Vui lòng nhập mã voucher' })
   @MaxLength(20, { message: 'Mã voucher tối đa 20 ký tự' })

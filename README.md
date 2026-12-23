@@ -40,7 +40,7 @@ Repo này chứa **backend** viết theo kiến trúc **microservices** bằng N
 - Xử lý đơn theo máy trạng thái `PENDING → CONFIRMED → PAID → DELIVERING → SHIPPED` (hoặc `CANCELLED`), bắt buộc **ảnh minh chứng** khi đóng gói và khi giao.
 - Quản lý tồn kho đa chi nhánh, nhập kho, cảnh báo sắp hết hàng, **sổ biến động kho** (nhập, giữ chỗ, trừ, hoàn).
 - Quản lý sản phẩm, danh mục, chi nhánh, người dùng (khoá/mở khoá tài khoản).
-- Quản lý khuyến mãi: voucher, Flash Sale và combo có **suất theo từng chi nhánh**.
+- Quản lý khuyến mãi: voucher (toàn đơn, theo sản phẩm, theo nhóm sản phẩm, theo khung giờ trong ngày), Flash Sale và combo có **suất theo từng chi nhánh**.
 - Tuỳ biến trang chủ (banner, popup, thanh thông báo, khu "CSM chọn", bố cục trang chủ) và cài đặt cửa hàng (phí ship, mốc freeship, hotline, phương thức thanh toán).
 - Dashboard vận hành và biểu đồ doanh thu.
 

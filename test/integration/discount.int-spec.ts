@@ -1,6 +1,6 @@
 import { DataSource } from 'typeorm';
 import { DiscountService } from '../../apps/discount-service/src/discount.service';
-import { Voucher, DiscountType } from '../../apps/discount-service/src/entities/voucher.entity';
+import { Voucher, DiscountType, VoucherScope } from '../../apps/discount-service/src/entities/voucher.entity';
 import { VoucherUsage } from '../../apps/discount-service/src/entities/voucher-usage.entity';
 import { FlashSaleCampaign } from '../../apps/discount-service/src/entities/flash-sale-campaign.entity';
 import { FlashSaleItem } from '../../apps/discount-service/src/entities/flash-sale-item.entity';
@@ -54,5 +54,35 @@ describe('Khuyến mãi trên MySQL thật', () => {
     const results = await Promise.all(Array.from({ length: 20 }, (_, i) => outcome(service.claimVoucher('LIMIT5', `u${i}`, `o${i}`))));
     expect(results.filter((r) => r === 'ok')).toHaveLength(5);
     expect((await dataSource.getRepository(Voucher).findOneByOrFail({ code: 'LIMIT5' })).used_count).toBe(5);
+  });
+
+  it('voucher theo nhóm sản phẩm và khung giờ lưu đủ điều kiện, đọc lại tính đúng phần được giảm', async () => {
+    await service.createVoucher({
+      code: 'DOUONG10',
+      discount_type: DiscountType.PERCENTAGE,
+      discount_value: 10,
+      max_discount_amount: 20000,
+      start_date: new Date().toISOString(),
+      end_date: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+      scope: VoucherScope.CATEGORY,
+      scope_targets: [{ id: 'cat-drink', name: 'Đồ uống' }],
+      daily_start_time: '00:00',
+      daily_end_time: '23:59',
+    });
+    const saved = await dataSource.getRepository(Voucher).findOneByOrFail({ code: 'DOUONG10' });
+    expect(saved).toMatchObject({
+      scope: 'CATEGORY',
+      scope_targets: [{ id: 'cat-drink', name: 'Đồ uống' }],
+      daily_start_time: '00:00',
+      daily_end_time: '23:59',
+    });
+
+    // Bỏ khung giờ để kết quả không phụ thuộc lúc chạy test
+    await service.updateVoucher(saved.id, { daily_start_time: null, daily_end_time: null });
+    const res = await service.validateVoucher('DOUONG10', 100_000, 'u1', 0, [
+      { productId: 'coca', categoryId: 'cat-drink', amount: 30_000 },
+      { productId: 'banh-mi', categoryId: 'cat-food', amount: 70_000 },
+    ]);
+    expect(res.discountAmount).toBe(3_000);
   });
 });

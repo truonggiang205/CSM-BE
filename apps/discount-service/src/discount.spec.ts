@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { DiscountController } from './discount.controller';
 import { DiscountService } from './discount.service';
-import { Voucher, DiscountType } from './entities/voucher.entity';
+import { Voucher, DiscountType, VoucherScope } from './entities/voucher.entity';
 import { VoucherUsage, UsageStatus } from './entities/voucher-usage.entity';
 import { FlashSaleCampaign } from './entities/flash-sale-campaign.entity';
 import { FlashSaleItem, FlashSaleDiscountType } from './entities/flash-sale-item.entity';
@@ -705,6 +705,132 @@ describe('DiscountService & DiscountController Unit Tests', () => {
       await expect(service.createVoucher({ ...base, code: 'AB' })).rejects.toThrow('3 đến 20 ký tự');
       const ok = await service.createVoucher(base);
       expect(ok.code).toBe('NEWCODE');
+    });
+  });
+
+  describe('3d. Voucher theo sản phẩm, nhóm sản phẩm và khung giờ', () => {
+    const drink = { id: 'cat-drink', name: 'Đồ uống' };
+    const coca = { id: 'coca', name: 'Coca-Cola' };
+    /** Khung giờ dài 2 tiếng, bắt đầu sau `offsetHours` giờ so với hiện tại (giờ Việt Nam) */
+    const windowFrom = (offsetHours: number) => {
+      const at = (h: number) => new Date(Date.now() + (7 + h) * 3600000).toISOString().slice(11, 16);
+      return { daily_start_time: at(offsetHours), daily_end_time: at(offsetHours + 2) };
+    };
+    const cart = [
+      { productId: 'coca', categoryId: 'cat-drink', amount: 30000 },
+      { productId: 'banh-mi', categoryId: 'cat-food', amount: 70000 },
+    ];
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('giảm % chỉ tính trên sản phẩm được chọn', async () => {
+      mockVouchers = [
+        createMockVoucher({
+          discount_type: DiscountType.PERCENTAGE,
+          discount_value: 10,
+          scope: VoucherScope.PRODUCT,
+          scope_targets: [coca],
+        }),
+      ];
+      const res = await service.validateVoucher('CSM20K', 100000, undefined, 0, cart);
+      expect(res).toMatchObject({ discountAmount: 3000, finalAmount: 97000 });
+    });
+
+    it('giảm tiền mặt không vượt quá tiền của các món được áp dụng', async () => {
+      mockVouchers = [
+        createMockVoucher({ discount_value: 50000, scope: VoucherScope.CATEGORY, scope_targets: [drink] }),
+      ];
+      const res = await service.validateVoucher('CSM20K', 100000, undefined, 0, cart);
+      expect(res.discountAmount).toBe(30000);
+    });
+
+    it('từ chối khi giỏ không có món phù hợp hoặc bên gọi không gửi danh sách món', async () => {
+      mockVouchers = [createMockVoucher({ scope: VoucherScope.PRODUCT, scope_targets: [coca] })];
+      await expect(service.validateVoucher('CSM20K', 100000, undefined, 0, [cart[1]])).rejects.toThrow('Coca-Cola');
+      await expect(service.validateVoucher('CSM20K', 100000)).rejects.toThrow('Coca-Cola');
+    });
+
+    it('freeship theo nhóm: giảm phí ship khi giỏ có món thuộc nhóm', async () => {
+      mockVouchers = [
+        createMockVoucher({
+          discount_value: 15000,
+          is_freeship: true,
+          scope: VoucherScope.CATEGORY,
+          scope_targets: [drink],
+        }),
+      ];
+      const res = await service.validateVoucher('CSM20K', 100000, undefined, 20000, cart);
+      expect(res).toMatchObject({ discountAmount: 15000, finalAmount: 100000 });
+      await expect(service.validateVoucher('CSM20K', 100000, undefined, 20000, [cart[1]])).rejects.toThrow('Đồ uống');
+    });
+
+    it('tự hỏi product-service nhóm sản phẩm khi bên gọi chưa gửi; product-service lỗi thì báo thử lại', async () => {
+      mockVouchers = [createMockVoucher({ scope: VoucherScope.CATEGORY, scope_targets: [drink] })];
+      const items = [{ productId: 'coca', amount: 30000 }];
+      const get = jest.spyOn(axios, 'get').mockResolvedValue({ data: { id: 'coca', category: drink } });
+      expect((await service.validateVoucher('CSM20K', 100000, undefined, 0, items)).discountAmount).toBe(20000);
+      get.mockRejectedValue(new Error('ECONNREFUSED'));
+      await expect(service.validateVoucher('CSM20K', 100000, undefined, 0, items)).rejects.toMatchObject({ status: 503 });
+    });
+
+    it('ngoài khung giờ thì không kiểm tra được và không giữ lượt được', async () => {
+      mockVouchers = [createMockVoucher(windowFrom(3))];
+      await expect(service.validateVoucher('CSM20K', 100000)).rejects.toThrow('mỗi ngày');
+      await expect(service.claimVoucher('CSM20K', 'usr-1', 'ord-1')).rejects.toThrow('mỗi ngày');
+      mockVouchers = [createMockVoucher(windowFrom(-1))];
+      expect((await service.validateVoucher('CSM20K', 100000)).valid).toBe(true);
+    });
+
+    describe('tạo và sửa', () => {
+      const future = (h: number) => new Date(Date.now() + h * 3600000).toISOString();
+      const base = {
+        code: 'NEWCODE',
+        discount_type: DiscountType.FIXED_AMOUNT,
+        discount_value: 20000,
+        min_order_value: 50000,
+        start_date: future(1),
+        end_date: future(48),
+      };
+      beforeEach(() => {
+        mockVouchers = [];
+      });
+
+      it('lưu phạm vi và khung giờ, bỏ mục chọn trùng', async () => {
+        const saved = await service.createVoucher({
+          ...base,
+          scope: VoucherScope.PRODUCT,
+          scope_targets: [coca, coca],
+          daily_start_time: '14:00',
+          daily_end_time: '16:00',
+        });
+        expect(saved).toMatchObject({ scope: 'PRODUCT', scope_targets: [coca], daily_start_time: '14:00' });
+      });
+
+      it('chặn thiếu sản phẩm, thiếu nhóm, khung giờ thiếu một đầu, trùng nhau hoặc ngoài thời hạn', async () => {
+        await expect(service.createVoucher({ ...base, scope: VoucherScope.PRODUCT })).rejects.toThrow('1 sản phẩm');
+        await expect(
+          service.createVoucher({ ...base, scope: VoucherScope.CATEGORY, scope_targets: [] }),
+        ).rejects.toThrow('1 nhóm');
+        await expect(service.createVoucher({ ...base, daily_start_time: '14:00' })).rejects.toThrow('cả giờ bắt đầu');
+        await expect(
+          service.createVoucher({ ...base, daily_start_time: '14:00', daily_end_time: '14:00' }),
+        ).rejects.toThrow('khác giờ bắt đầu');
+        await expect(service.createVoucher({ ...base, end_date: future(2), ...windowFrom(5) })).rejects.toThrow(
+          'thời hạn hiệu lực',
+        );
+      });
+
+      it('đổi về toàn đơn thì bỏ danh sách, sửa trường khác thì giữ nguyên phạm vi', async () => {
+        mockVouchers = [createMockVoucher({ scope: VoucherScope.PRODUCT, scope_targets: [coca] })];
+        expect(await service.updateVoucher('v-uuid-001', { description: 'Mới' })).toMatchObject({
+          scope: 'PRODUCT',
+          scope_targets: [coca],
+        });
+        expect(await service.updateVoucher('v-uuid-001', { scope: VoucherScope.ALL })).toMatchObject({
+          scope: 'ALL',
+          scope_targets: null,
+        });
+      });
     });
   });
 
