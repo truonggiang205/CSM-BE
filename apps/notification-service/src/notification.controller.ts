@@ -12,11 +12,13 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { NotificationService } from './notification.service';
+import { OrderEmailService } from './email/order-email.service';
 import { OrderEventsConsumer } from './messaging/order-events.consumer';
 
 /**
  * Notification Service:
  *  - Nhận sự kiện đơn hàng qua RabbitMQ (xem OrderEventsConsumer), lưu thông báo vào MySQL (csm_notification).
+ *  - Gửi email cập nhật đơn cho khách từ các thông báo vừa lưu (xem OrderEmailService).
  *  - API cho người dùng xem / đánh dấu đã đọc thông báo của chính mình (x-user-id do API Gateway gắn từ JWT).
  *  - Đăng ký nhận tin (newsletter) lưu DB, khởi động lại không mất.
  */
@@ -25,6 +27,7 @@ export class NotificationController {
   constructor(
     private readonly notificationService: NotificationService,
     @Optional() private readonly consumer?: OrderEventsConsumer,
+    @Optional() private readonly orderEmail?: OrderEmailService,
   ) {}
 
   private requireUser(userId?: string) {
@@ -41,6 +44,7 @@ export class NotificationController {
       service: 'notification-service',
       mode: 'rabbitmq',
       rabbitmq: this.consumer?.isConnected() ? 'connected' : 'disconnected',
+      orderEmail: this.orderEmail?.isEnabled() ? 'enabled' : 'disabled',
     };
   }
 

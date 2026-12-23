@@ -1,10 +1,11 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { randomUUID } from 'crypto';
 import { EVENT_TYPES } from '@csm/config';
-import { Notification } from './entities/notification.entity';
+import { EmailStatus, Notification } from './entities/notification.entity';
 import { NewsletterSubscriber } from './entities/newsletter-subscriber.entity';
+import { OrderEmailService } from './email/order-email.service';
 
 /** Lỗi không thể xử lý dù thử lại bao nhiêu lần (dữ liệu sai) -> đưa thẳng vào DLQ */
 export class PermanentEventError extends Error {}
@@ -114,6 +115,7 @@ export class NotificationService {
     private readonly notificationRepository: Repository<Notification>,
     @InjectRepository(NewsletterSubscriber)
     private readonly subscriberRepository: Repository<NewsletterSubscriber>,
+    @Optional() private readonly orderEmail?: OrderEmailService,
   ) {}
 
   // ===================== SỰ KIỆN ĐƠN HÀNG (từ RabbitMQ) =====================
@@ -134,6 +136,8 @@ export class NotificationService {
     const occurredAt = payload.occurredAt ? new Date(payload.occurredAt) : null;
     const createdAt = occurredAt && Number.isFinite(occurredAt.getTime()) ? occurredAt : new Date();
 
+    const sendEmail = Boolean(this.orderEmail?.isEnabled());
+
     try {
       await this.notificationRepository.insert({
         id: randomUUID(),
@@ -146,6 +150,8 @@ export class NotificationService {
         message: content.message,
         link: content.link,
         is_read: false,
+        // Xếp hàng gửi email trong cùng lệnh INSERT: có thông báo thì chắc chắn có email chờ gửi, không gửi trùng
+        ...(sendEmail ? { email_status: EmailStatus.PENDING, email_next_at: new Date() } : {}),
       });
     } catch (err) {
       if (isDuplicateKeyError(err)) {
@@ -155,6 +161,8 @@ export class NotificationService {
       throw err;
     }
     this.logger.log(`Đã tạo thông báo ${content.type} cho user ${payload.userId}, đơn ${payload.orderId}`);
+    // Gửi ngầm: SMTP chậm hoặc lỗi không làm nghẽn queue sự kiện
+    if (sendEmail) this.orderEmail?.trigger();
     return 'created';
   }
 

@@ -13,6 +13,8 @@ describe('API Gateway chặn endpoint nội bộ', () => {
     'discounts/vouchers/claim',
     'flash-sales/release',
     'combos/rollback-purchase',
+    'auth/internal/users/u-1/contact',
+    'auth/%69nternal/users/u-1/contact',
   ])('chặn %s', (path) => expect(isInternalOnlyPath(path)).toBe(true));
 
   it.each(['inventory/add-stock', 'inventory/branch/br-01', 'orders', 'discounts/vouchers/validate', 'combos/abc%'])(

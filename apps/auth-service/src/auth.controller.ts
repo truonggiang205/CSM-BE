@@ -61,6 +61,15 @@ export class AuthController {
     return this.authService.getLockedUserIds();
   }
 
+  /** Nội bộ: notification-service lấy email + tên người nhận để gửi email cập nhật đơn hàng */
+  @Get('internal/users/:id/contact')
+  getUserContact(@Param('id') id: string, @Headers('x-internal-secret') secret?: string) {
+    if (!secret || secret !== requireEnv('INTERNAL_SECRET')) {
+      throw new ForbiddenException('Endpoint chỉ cho phép gọi nội bộ');
+    }
+    return this.authService.getUserContact(id);
+  }
+
   /** Bước 1 đăng ký: gửi mã OTP xác thực email */
   @Post('register/send-otp')
   @HttpCode(200)
