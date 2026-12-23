@@ -137,6 +137,7 @@ const INTERNAL_ONLY_PATHS = [
   'inventory/open-reservations',
   'payments/refund-required',
   'auth/locked-user-ids',
+  'auth/internal/',
 ];
 
 /** So khớp không phân biệt hoa thường, bỏ gạch chéo thừa và ký tự mã hoá (Express cũng định tuyến như vậy) */

@@ -134,7 +134,7 @@ Quyền truy cập được xác định chính xác theo mã nguồn thực t�
 
 ## 6. Notification Service (`/api/v1/notifications`, Port 3006 - consumer RabbitMQ)
 
-Sự kiện đơn hàng **không** đi qua HTTP: `order-service` publish `order.created` / `order.status_changed` lên exchange `csm.events` (RabbitMQ), notification-service tiêu thụ ở queue `notification.order-events` và lưu thông báo vào `csm_notification`.
+Sự kiện đơn hàng **không** đi qua HTTP: `order-service` publish `order.created` / `order.status_changed` lên exchange `csm.events` (RabbitMQ), notification-service tiêu thụ ở queue `notification.order-events` và lưu thông báo vào `csm_notification`, đồng thời gửi email cập nhật đơn cho khách (khi đã cấu hình `SMTP_*`).
 
 | Method | Đường dẫn API | Quyền truy cập | Tham số / Body chính | Mã HTTP phản hồi | Mô tả nghiệp vụ & Ghi chú bảo mật |
 | :--- | :--- | :--- | :--- | :---: | :--- |

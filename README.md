@@ -111,7 +111,7 @@ stateDiagram-v2
 | `inventory-service` | 3003 | `csm_inventory` | Chi nhánh (tìm gần nhất), tồn kho, nhập kho, `reserve-stock` / `confirm-deduct` / `release-stock` / `return-stock`. |
 | `order-service` | 3004 | `csm_order` | Điều phối Saga đặt hàng, máy trạng thái đơn, ảnh minh chứng, thống kê, đánh giá, cài đặt cửa hàng. |
 | `payment-service` | 3005 | (không có) | Mô phỏng thanh toán online bằng token JWT ký số hạn 10 phút, có idempotency. |
-| `notification-service` | 3006 | `csm_notification` | Consumer RabbitMQ: nhận sự kiện đơn hàng, lưu thông báo cho khách (xem, đánh dấu đã đọc); lưu email đăng ký nhận tin. |
+| `notification-service` | 3006 | `csm_notification` | Consumer RabbitMQ: nhận sự kiện đơn hàng, lưu thông báo cho khách (xem, đánh dấu đã đọc), gửi email cập nhật đơn hàng; lưu email đăng ký nhận tin. |
 | `discount-service` | 3007 | `csm_discount` | Voucher, Flash Sale, combo, vòng quay; `claim` / `release` lượt dùng trong Saga. |
 
 Mỗi service sở hữu schema riêng và tự chạy **TypeORM migration** khi khởi động (`DB_SYNC=false`).
@@ -126,7 +126,7 @@ Mỗi service sở hữu schema riêng và tự chạy **TypeORM migration** khi
 **Đảm bảo khi gửi sự kiện:**
 1. `order-service` ghi đơn hàng và dòng `outbox_events` trong **cùng một transaction**, relay đẩy sang RabbitMQ bằng **confirm channel**, message `persistent`. Broker xác nhận mới đánh dấu `SENT`; RabbitMQ sập thì sự kiện nằm chờ trong DB và tự gửi khi kết nối lại (`GET /orders/health` hiện số sự kiện còn chờ).
 2. `notification-service` **ack thủ công** sau khi đã lưu MySQL (at-least-once). Lỗi tạm thời → queue `.retry` (message hết hạn sau `RABBITMQ_RETRY_DELAY_MS`) rồi quay lại, tối đa `RABBITMQ_MAX_RETRIES` lần; JSON hỏng / thiếu dữ liệu / quá số lần → `.dlq` để kiểm tra tay.
-3. Cột `notifications.event_id` **UNIQUE** (= `messageId`), nên một sự kiện nhận lại nhiều lần chỉ tạo **một** thông báo.
+3. Cột `notifications.event_id` **UNIQUE** (= `messageId`), nên một sự kiện nhận lại nhiều lần chỉ tạo **một** thông báo và **một** email. Email gửi ngầm từ chính bảng `notifications` (cột `email_*`), SMTP lỗi thì tự thử lại mà không chặn queue.
 4. Cả hai service kết nối lại tự động (backoff mũ) khi mất kết nối broker.
 
 **Service discovery:** các service tìm nhau bằng **DNS nội bộ của Docker Compose** (tên service trên mạng `csm-network`, ví dụ `http://order-service:3004`, `amqp://…@rabbitmq:5672`), cấu hình qua biến `*_SERVICE_URL`. Ở quy mô một máy chủ của đồ án, cách này đủ dùng nên không thêm Consul/Eureka.
@@ -235,8 +235,8 @@ Seed tạo tài khoản demo, chi nhánh, danh mục, sản phẩm và tồn kho
 | http://localhost:8000/api/v1 | API Gateway |
 | http://localhost:8000/docs | Swagger UI |
 
-### 4.7. Gửi email OTP thật (không bắt buộc)
-Để trống các biến `SMTP_*` thì hệ thống **không gửi email**: mã OTP được in ra log `auth-service`, và khi `NODE_ENV` khác `production` thì API trả kèm mã (`devCode`) để demo. Muốn gửi qua Gmail, bật xác minh 2 bước, tạo **App Password** rồi điền vào `.env`:
+### 4.7. Gửi email thật: OTP và cập nhật đơn hàng (không bắt buộc)
+Để trống các biến `SMTP_*` thì hệ thống **không gửi email**: mã OTP được in ra log `auth-service`, và khi `NODE_ENV` khác `production` thì API trả kèm mã (`devCode`) để demo. Khi có `SMTP_*`, khách còn nhận **email mỗi khi đơn hàng đổi trạng thái** (sản phẩm, tổng tiền, địa chỉ giao có sẵn trong email), không cần mở website; tài khoản demo `@csm.vn` được bỏ qua. Muốn gửi qua Gmail, bật xác minh 2 bước, tạo **App Password** rồi điền vào `.env`:
 
 ```env
 SMTP_HOST="smtp.gmail.com"
@@ -362,7 +362,7 @@ Danh sách đầy đủ kèm chú thích nằm trong [`.env.example`](.env.examp
 | Bảo mật (≥ 32 ký tự) | `JWT_SECRET`, `JWT_REFRESH_SECRET`, `INTERNAL_SECRET`, `PAYMENT_SIMULATION_SECRET` |
 | URL | `*_SERVICE_URL`, `PUBLIC_GATEWAY_URL`, `API_GATEWAY_URL`, `FRONTEND_URL`, `CORS_ORIGINS`, `RATE_LIMIT_*` |
 | Đơn hàng | `ORDER_PAYMENT_TIMEOUT_MINUTES`, `ORDER_EXPIRY_JOB` |
-| Email OTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `STORE_WEBSITE_URL`, `REGISTER_REQUIRE_EMAIL_OTP` |
+| Email OTP, email đơn hàng | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `STORE_WEBSITE_URL`, `REGISTER_REQUIRE_EMAIL_OTP`, `ORDER_EMAIL_ENABLED`, `ORDER_EMAIL_SKIP_DOMAINS` |
 | Seed / test | `SEED_PASSWORD`, `SEED_*_PASSWORD`, `TEST_API_URL`, `TEST_CLEANUP` |
 | Cờ chỉ dùng khi dev/test | `DB_SYNC`, `ENABLE_SWAGGER`, `PAYMENT_SIMULATION`, `ENABLE_TEST_DELAY` (mặc định `false`) |
 
