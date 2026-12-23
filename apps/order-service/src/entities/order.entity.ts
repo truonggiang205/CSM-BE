@@ -15,6 +15,7 @@ export enum OrderStatus {
 @Index(['branch_id'])
 @Index(['status'])
 @Index(['created_at'])
+@Index('IDX_orders_remittance', ['remittance_id'])
 @Index('UQ_orders_user_idempotency', ['user_id', 'idempotency_key'], { unique: true })
 export class Order {
   @PrimaryGeneratedColumn('uuid')
@@ -92,4 +93,8 @@ export class Order {
 
   @Column({ type: 'json', nullable: true })
   delivery_proof_urls?: string[] | null;
+
+  /** Phiếu nộp tiền COD về công ty (null = chưa nộp, hoặc đơn online tiền đã vào thẳng công ty) */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  remittance_id?: string | null;
 }

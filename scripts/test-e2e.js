@@ -614,7 +614,7 @@ async function runSuite() {
   );
 
   await testCase(
-    '3.5 BRANCH_MANAGER nhập kho cho chi nhánh khác chi nhánh quản lý (br-02 != br-01) -> Phải 403',
+    '3.5 BRANCH_MANAGER nhập kho cho chính chi nhánh mình (hàng do công ty nhập) -> Phải 403',
     {
       expectedStatus: 403,
       assertFn: (d) => d.statusCode === 403,
@@ -623,7 +623,7 @@ async function runSuite() {
       return await axios.post(
         `${BASE_URL}/inventory/add-stock`,
         {
-          branchId: otherBranchId,
+          branchId,
           productId,
           quantity: 10,
         },

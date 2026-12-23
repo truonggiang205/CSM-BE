@@ -25,6 +25,7 @@ const SEEDED_TABLES: TableSpec[] = [
   { dsKey: 'inventory', dbName: 'csm_inventory', table: 'stock_transactions' },
   { dsKey: 'order', dbName: 'csm_order', table: 'store_settings' },
   { dsKey: 'order', dbName: 'csm_order', table: 'orders' },
+  { dsKey: 'order', dbName: 'csm_order', table: 'cash_remittances' },
   { dsKey: 'order', dbName: 'csm_order', table: 'order_items' },
   { dsKey: 'order', dbName: 'csm_order', table: 'order_reviews' },
   { dsKey: 'order', dbName: 'csm_order', table: 'outbox_events' },
@@ -240,9 +241,18 @@ async function verifySeed() {
       WHERE v.used_count < u.used OR v.used_count > v.usage_limit
     `);
 
+    // Phiếu nộp tiền phải bằng đúng tổng các đơn COD thuộc phiếu
+    const badRemittances: unknown[] = await ds.order.query(`
+      SELECT r.id FROM cash_remittances r
+      LEFT JOIN orders o ON o.remittance_id = r.id
+      GROUP BY r.id, r.amount, r.order_count
+      HAVING COUNT(o.id) <> r.order_count OR COALESCE(SUM(o.total_amount), 0) <> r.amount
+    `);
+
     const sanityChecks: Array<[string, number]> = [
       ['orders: tạm tính, phí giao, giảm giá và tổng tiền không khớp', badTotals.length],
       ['stocks: sổ nhập/xuất không khớp tồn', badLedger.length],
+      ['cash_remittances: số tiền không khớp các đơn thuộc phiếu', badRemittances.length],
       ['vouchers: số lượt dùng không khớp voucher_usages', badVoucherCounts.length],
       ['products: giá bất thường (<3k, >2M hoặc lặp số)', badPrices.length],
       ['order_items: giá snapshot bất thường (<3k, >2M hoặc lặp số)', badOrderItems.length],

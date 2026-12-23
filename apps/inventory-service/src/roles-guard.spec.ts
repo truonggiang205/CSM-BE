@@ -83,6 +83,26 @@ describe('RolesGuard Test (Tu choi dung role & phan quyen chi nhanh)', () => {
   });
 });
 
+describe('Nhap hang vao kho (add-stock): chi cong ty', () => {
+  const guard = new RolesGuard(new Reflector());
+  const contextFor = (role: string) =>
+    ({
+      switchToHttp: () => ({
+        getRequest: () => ({ headers: { 'x-user-role': role, 'x-branch-id': 'br-01' }, body: { branchId: 'br-01' }, params: {} }),
+      }),
+      getHandler: () => InventoryController.prototype.addStock,
+      getClass: () => InventoryController,
+    }) as any;
+
+  it('ADMIN duoc nhap hang', () => {
+    expect(guard.canActivate(contextFor('ADMIN'))).toBe(true);
+  });
+
+  it.each(['BRANCH_MANAGER', 'STAFF', 'CUSTOMER'])('%s bi tu choi, ke ca chi nhanh cua minh', (role) => {
+    expect(() => guard.canActivate(contextFor(role))).toThrow(ForbiddenException);
+  });
+});
+
 describe('Endpoint kho noi bo (InternalOnlyGuard)', () => {
   const guard = new InternalOnlyGuard();
   const contextWith = (headers: Record<string, string>) =>

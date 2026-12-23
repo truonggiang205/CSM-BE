@@ -151,7 +151,7 @@ sequenceDiagram
   1. Chỉ cho thầy thấy bảng tồn kho:
      * Hiển thị **100% tên sản phẩm thật** ("Trà Sữa Trân Châu CSM", "Cà Phê Sữa Đá Sài Gòn", ...), không có mã lỗi hay placeholder thô.
      * Hiển thị rõ: Số lượng tồn kho, Số lượng đang giữ (`reserved`), và Số lượng có thể bán (`available`).
-  2. Bấm nút **"Nhập kho" (Restock)** tại 1 sản phẩm -> Nhập thêm 20 cái -> Bấm Lưu.
+  2. Quản lý chi nhánh chỉ xem được tồn kho. Đăng nhập **Admin** (công ty), bấm **"Nhập kho"** tại 1 sản phẩm -> Nhập thêm 20 cái -> Bấm Lưu.
 * **Kết quả mong đợi:** Tồn kho tăng ngay lập tức và ghi nhận giao dịch nhập kho loại `IN` trong database.
 
 ---
