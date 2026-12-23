@@ -37,7 +37,7 @@ Repo này chứa **backend** viết theo kiến trúc **microservices** bằng N
 
 ### Nhân viên, quản lý chi nhánh, quản trị viên
 - Phân quyền **RBAC** với 4 vai trò: `ADMIN`, `BRANCH_MANAGER`, `STAFF`, `CUSTOMER`. Quản lý và nhân viên bị khoá vào chi nhánh của mình.
-- Xử lý đơn theo máy trạng thái `PENDING → CONFIRMED → PAID → DELIVERING → SHIPPED` (hoặc `CANCELLED`), bắt buộc **ảnh minh chứng** khi đóng gói và khi giao.
+- Xử lý đơn theo máy trạng thái: đơn online `PENDING → PAID → DELIVERING → SHIPPED`, đơn COD `CONFIRMED → DELIVERING → SHIPPED` (thu tiền khi giao xong), hoặc `CANCELLED`, bắt buộc **ảnh minh chứng** khi đóng gói và khi giao.
 - Quản lý tồn kho đa chi nhánh, nhập kho, cảnh báo sắp hết hàng, **sổ biến động kho** (nhập, giữ chỗ, trừ, hoàn).
 - **Tiền và hàng về công ty:** chỉ công ty (`ADMIN`) nhập hàng cho chi nhánh; tiền online vào thẳng công ty; tiền COD chi nhánh thu được theo dõi tới khi admin xác nhận đã nhận (phiếu nộp tiền), quản lý chi nhánh chỉ xem.
 - Quản lý sản phẩm, danh mục, chi nhánh, người dùng (khoá/mở khoá tài khoản).
@@ -64,11 +64,11 @@ stateDiagram-v2
     [*] --> CONFIRMED: đặt hàng COD (trừ kho)
     PENDING --> PAID: cổng báo đã trả tiền (trừ kho)
     PENDING --> CANCELLED: khách huỷ hoặc quá hạn (nhả kho)
-    CONFIRMED --> PAID: nhân viên thu tiền COD
+    CONFIRMED --> DELIVERING: đơn COD, có ảnh đóng gói
     CONFIRMED --> CANCELLED: huỷ (trả kho)
     PAID --> DELIVERING: có ảnh đóng gói
     PAID --> CANCELLED: shop huỷ (trả kho, đánh dấu hoàn tiền)
-    DELIVERING --> SHIPPED: có ảnh giao hàng
+    DELIVERING --> SHIPPED: có ảnh giao hàng (COD thu đủ tiền)
     DELIVERING --> CANCELLED: giao không thành (trả kho)
     SHIPPED --> [*]
     CANCELLED --> [*]

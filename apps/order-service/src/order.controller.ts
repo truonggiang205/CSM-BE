@@ -59,9 +59,23 @@ function getExpiryCheckIntervalMs(): number {
   return Number.isFinite(v) && v >= 5000 ? v : 60_000;
 }
 
-/** Điều kiện SQL "chưa thanh toán": online chờ cổng (PENDING) hoặc COD đã xác nhận nhưng chưa thu tiền. */
+/** Điều kiện SQL "chưa thanh toán": online chờ cổng (PENDING) hoặc COD chưa giao xong nên chưa thu tiền. */
+const COD_ORDER_SQL = "UPPER(COALESCE(order.payment_method, 'COD')) = 'COD'";
 const UNPAID_ORDER_SQL =
-  "(order.status = 'PENDING' OR (order.status = 'CONFIRMED' AND UPPER(COALESCE(order.payment_method, 'COD')) = 'COD'))";
+  `(order.status = 'PENDING' OR (${COD_ORDER_SQL} AND (order.status = 'CONFIRMED' OR (order.status = 'DELIVERING' AND order.paid_at IS NULL))))`;
+/** Đơn đã có tiền. Khớp với isOrderPaid(): COD đang giao chỉ tính khi đã ghi nhận thu tiền (đơn theo luồng cũ) */
+const PAID_ORDER_SQL =
+  `(order.status IN ('PAID', 'SHIPPED') OR (order.status = 'DELIVERING' AND (NOT ${COD_ORDER_SQL} OR order.paid_at IS NOT NULL)))`;
+
+function isCodOrder(order: Pick<Order, 'payment_method'>): boolean {
+  return (order.payment_method || 'COD').toUpperCase() === 'COD';
+}
+
+/** Đơn đã có tiền: online trả qua cổng, COD thu khi giao xong (hoặc đã thu trước theo luồng cũ) */
+function isOrderPaid(order: Pick<Order, 'status' | 'payment_method' | 'paid_at'>): boolean {
+  if (order.status === OrderStatus.PAID || order.status === OrderStatus.SHIPPED) return true;
+  return order.status === OrderStatus.DELIVERING && (!isCodOrder(order) || Boolean(order.paid_at));
+}
 
 /** Đọc danh sách trạng thái cách nhau dấu phẩy, ví dụ CONFIRMED,PAID */
 function parseStatuses(raw: string): OrderStatus[] {
@@ -728,6 +742,8 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       return order;
     }
 
+    const isCod = isCodOrder(order);
+
     // 1. Kiểm tra quyền hạn người dùng trước (CUSTOMER chỉ được huỷ PENDING đơn của mình)
     const internalSecret = process.env.INTERNAL_SECRET;
     const isInternalCall = Boolean(internalSecret && req.headers['x-internal-secret'] === internalSecret);
@@ -770,14 +786,16 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
             HttpStatus.FORBIDDEN,
           );
         }
-        // Nhân viên không được huỷ đơn đã thanh toán (phát sinh hoàn tiền) -> cần quản lý hoặc admin
+        // Nhân viên không được huỷ đơn đã thanh toán (phát sinh hoàn tiền) hoặc đang giao -> cần quản lý hoặc admin
         if (
           userRole === 'STAFF' &&
           (oldStatus === OrderStatus.PAID || oldStatus === OrderStatus.DELIVERING) &&
           newStatus === OrderStatus.CANCELLED
         ) {
           throw new HttpException(
-            'Đơn đã thanh toán cần quản lý chi nhánh huỷ và hoàn tiền, nhân viên không được huỷ',
+            isOrderPaid(order)
+              ? 'Đơn đã thanh toán cần quản lý chi nhánh huỷ và hoàn tiền, nhân viên không được huỷ'
+              : 'Đơn đang giao cần quản lý chi nhánh huỷ, nhân viên không được huỷ',
             HttpStatus.FORBIDDEN,
           );
         }
@@ -787,9 +805,8 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
 
       // Đơn thanh toán online đang chờ khách trả tiền: chỉ cổng thanh toán (gọi nội bộ) mới được xác nhận.
       // Nếu để người dùng xác nhận tay, đơn sẽ bị trừ kho khi chưa có tiền và callback sau đó không lên PAID được.
-      const isOnlinePayment = (order.payment_method || 'COD').toUpperCase() !== 'COD';
       if (
-        isOnlinePayment &&
+        !isCod &&
         oldStatus === OrderStatus.PENDING &&
         (newStatus === OrderStatus.CONFIRMED || newStatus === OrderStatus.PAID)
       ) {
@@ -803,8 +820,8 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     // 2. Kiểm tra bảng chuyển trạng thái hợp lệ
     const VALID_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
       [OrderStatus.PENDING]: [OrderStatus.CONFIRMED, OrderStatus.CANCELLED],
-      // Đơn COD phải ghi nhận đã thu tiền (PAID) rồi mới được giao, không đi thẳng CONFIRMED -> SHIPPED
-      [OrderStatus.CONFIRMED]: [OrderStatus.PAID, OrderStatus.CANCELLED],
+      // Đơn COD giao trước, thu tiền lúc giao xong nên không qua PAID. Đơn online phải có tiền rồi mới giao.
+      [OrderStatus.CONFIRMED]: [isCod ? OrderStatus.DELIVERING : OrderStatus.PAID, OrderStatus.CANCELLED],
       // Shop bắt đầu giao (DELIVERING) rồi mới xác nhận đã giao tới khách (SHIPPED)
       [OrderStatus.PAID]: [OrderStatus.DELIVERING, OrderStatus.CANCELLED],
       [OrderStatus.DELIVERING]: [OrderStatus.SHIPPED, OrderStatus.CANCELLED],
@@ -812,14 +829,14 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       [OrderStatus.CANCELLED]: [],
     };
 
-    if (oldStatus === OrderStatus.CONFIRMED && newStatus === OrderStatus.SHIPPED) {
+    if (isCod && oldStatus === OrderStatus.CONFIRMED && newStatus === OrderStatus.PAID) {
       throw new HttpException(
-        'Đơn COD cần ghi nhận đã thanh toán trước khi giao hàng',
+        'Đơn COD thu tiền khi giao hàng, hãy xác nhận thu tiền ở bước đã giao',
         HttpStatus.BAD_REQUEST,
       );
     }
 
-    if (oldStatus === OrderStatus.PAID && newStatus === OrderStatus.SHIPPED) {
+    if ((oldStatus === OrderStatus.PAID || oldStatus === OrderStatus.CONFIRMED) && newStatus === OrderStatus.SHIPPED) {
       throw new HttpException(
         'Cần chuyển đơn sang "Đang giao" trước khi xác nhận đã giao',
         HttpStatus.BAD_REQUEST,
@@ -845,7 +862,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       isInternalCall &&
       oldStatus === OrderStatus.PENDING &&
       newStatus === OrderStatus.PAID &&
-      (order.payment_method || 'COD').toUpperCase() !== 'COD';
+      !isCod;
 
     const allowedNextStatuses = VALID_TRANSITIONS[oldStatus] || [];
     if (!isGatewayPayment && !allowedNextStatuses.includes(newStatus)) {
@@ -910,6 +927,8 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     const field = timestampField[newStatus];
     if (field) (changes as any)[field] = now;
     if (isGatewayPayment) changes.confirmed_at = now;
+    // Đơn COD: nhân viên xác nhận đã giao cũng là xác nhận đã thu đủ tiền của khách
+    if (isCod && newStatus === OrderStatus.SHIPPED && !order.paid_at) changes.paid_at = now;
 
     const claimed = this.orderEvents
       ? await this.orderEvents.transitionOrder(order, oldStatus, changes)
@@ -935,7 +954,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
 
     // Đơn online đã nhận tiền mà bị huỷ -> ghi vào sổ giao dịch là cần hoàn tiền cho khách
     const wasPaidOnline =
-      (order.payment_method || 'COD').toUpperCase() !== 'COD' &&
+      !isCod &&
       (oldStatus === OrderStatus.PAID || oldStatus === OrderStatus.DELIVERING);
     if (newStatus === OrderStatus.CANCELLED && wasPaidOnline) {
       try {
@@ -1112,7 +1131,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
 
     const qb = this.buildAdminOrderQuery(req, query).leftJoinAndSelect('order.items', 'items');
 
-    // "Chưa thanh toán" = đơn online chờ cổng thanh toán (PENDING) + đơn COD đã xác nhận nhưng chưa thu tiền (CONFIRMED)
+    // "Chưa thanh toán" = đơn online chờ cổng thanh toán (PENDING) + đơn COD chưa thu tiền (CONFIRMED, DELIVERING)
     if (query.paymentState === 'UNPAID') {
       qb.andWhere(UNPAID_ORDER_SQL);
     } else if (query.status) {
@@ -1174,14 +1193,13 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     // created_at lưu theo múi giờ của tiến trình (container chạy UTC), dời sang UTC+7 trước khi gom ngày
     const vnShiftMinutes = 7 * 60 + new Date().getTimezoneOffset();
     const day = `DATE_FORMAT(DATE_ADD(order.created_at, INTERVAL ${vnShiftMinutes} MINUTE), '%Y-%m-%d')`;
-    const paid = `order.status IN ('${OrderStatus.PAID}', '${OrderStatus.DELIVERING}', '${OrderStatus.SHIPPED}')`;
 
     const rows: Array<{ day: string; orders: string; paidOrders: string; revenue: string }> =
       await this.buildAdminOrderQuery(req, query)
         .select(day, 'day')
         .addSelect('COUNT(*)', 'orders')
-        .addSelect(`SUM(CASE WHEN ${paid} THEN 1 ELSE 0 END)`, 'paidOrders')
-        .addSelect(`SUM(CASE WHEN ${paid} THEN order.total_amount ELSE 0 END)`, 'revenue')
+        .addSelect(`SUM(CASE WHEN ${PAID_ORDER_SQL} THEN 1 ELSE 0 END)`, 'paidOrders')
+        .addSelect(`SUM(CASE WHEN ${PAID_ORDER_SQL} THEN order.total_amount ELSE 0 END)`, 'revenue')
         .groupBy(day)
         .orderBy(day, 'ASC')
         .getRawMany();
@@ -1215,7 +1233,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
   }
 
   // --- ẢNH MINH CHỨNG ĐÓNG GÓI / GIAO HÀNG ---
-  // stage=PACKING: đơn đang "Đã thanh toán", chụp hàng đã đóng gói đủ trước khi bắt đầu giao.
+  // stage=PACKING: đơn online đã thanh toán hoặc đơn COD đã xác nhận, chụp hàng đã đóng gói đủ trước khi bắt đầu giao.
   // stage=DELIVERY: đơn đang "Đang giao", chụp lúc giao xong cho khách.
   // Mỗi lần tải lên sẽ thay toàn bộ ảnh của bước đó (tối đa 3 ảnh, mỗi ảnh ≤ 2MB).
   @UseGuards(JwtAuthGuard)
@@ -1246,8 +1264,13 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     const normalizedStage = (stage || '').toUpperCase();
     let changes: Partial<Order>;
     if (normalizedStage === 'PACKING') {
-      if (order.status !== OrderStatus.PAID) {
-        throw new HttpException('Chỉ tải ảnh đóng gói khi đơn đã thanh toán và chưa giao', HttpStatus.BAD_REQUEST);
+      const readyToPack =
+        order.status === OrderStatus.PAID || (order.status === OrderStatus.CONFIRMED && isCodOrder(order));
+      if (!readyToPack) {
+        throw new HttpException(
+          'Chỉ tải ảnh đóng gói khi đơn COD đã xác nhận hoặc đơn online đã thanh toán, và chưa giao',
+          HttpStatus.BAD_REQUEST,
+        );
       }
       changes = { packing_proof_urls: await saveProofImages(files) };
     } else if (normalizedStage === 'DELIVERY') {
@@ -1296,11 +1319,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     if (order.user_id !== String(userId)) {
       throw new HttpException('Bạn không có quyền đánh giá đơn hàng này', HttpStatus.FORBIDDEN);
     }
-    if (
-      order.status !== OrderStatus.SHIPPED &&
-      order.status !== OrderStatus.PAID &&
-      order.status !== OrderStatus.DELIVERING
-    ) {
+    if (!isOrderPaid(order)) {
       throw new HttpException('Chỉ có thể đánh giá đơn hàng đã thanh toán hoặc đã giao', HttpStatus.BAD_REQUEST);
     }
     const existing = await this.orderReviewRepository.findOne({ where: { order_id: id } });

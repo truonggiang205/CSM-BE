@@ -109,6 +109,8 @@ async function seed() {
     let status = rand < 0.45 ? 'SHIPPED' : rand < 0.70 ? 'PAID' : rand < 0.85 ? 'CONFIRMED' : rand < 0.95 ? 'PENDING' : 'CANCELLED';
     if (paymentMethod === 'COD' && status === 'PENDING') status = 'CONFIRMED';
     if (paymentMethod !== 'COD' && status === 'CONFIRMED') status = 'PAID';
+    // COD thu tiền khi giao xong nên không có bước PAID
+    if (paymentMethod === 'COD' && status === 'PAID') status = 'SHIPPED';
 
     // Random order date in last 30 days
     const daysAgo = Math.floor(Math.random() * 30);
