@@ -808,7 +808,7 @@ export function setupSwagger(app: INestApplication): void {
       patch: {
         tags: ['5. Orders'],
         summary: 'Cập nhật trạng thái đơn hàng (State Machine & Saga)',
-        description: 'Tuân thủ nghiêm ngặt State Machine:\n- PENDING -> CONFIRMED hoặc CANCELLED\n- CONFIRMED -> PAID hoặc SHIPPED hoặc CANCELLED\n- PAID -> SHIPPED hoặc CANCELLED\n- SHIPPED & CANCELLED: Trạng thái kết thúc (Terminal).\n\nKhi xác nhận đơn (PENDING -> CONFIRMED/PAID), Saga tự động gọi confirm-deduct kho. Khi huỷ đơn PENDING, Saga tự động gọi release-stock hoàn trả kho.',
+        description: 'Tuân thủ nghiêm ngặt State Machine:\n- PENDING -> CONFIRMED hoặc CANCELLED\n- CONFIRMED (đơn COD) -> DELIVERING hoặc CANCELLED\n- PAID (đơn online) -> DELIVERING hoặc CANCELLED\n- DELIVERING -> SHIPPED hoặc CANCELLED (đơn COD chuyển SHIPPED là xác nhận đã thu tiền)\n- SHIPPED & CANCELLED: Trạng thái kết thúc (Terminal).\n\nKhi xác nhận đơn (PENDING -> CONFIRMED/PAID), Saga tự động gọi confirm-deduct kho. Khi huỷ đơn PENDING, Saga tự động gọi release-stock hoàn trả kho.',
         security: [{ BearerAuth: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string' } },

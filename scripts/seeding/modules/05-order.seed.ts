@@ -346,7 +346,9 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
       const paidAt =
         isOnline && (cancelledAfterPaid || [OrderStatus.PAID, OrderStatus.DELIVERING, OrderStatus.SHIPPED].includes(status))
           ? new Date(createdAt.getTime() + 7 * 60_000)
-          : null;
+          : !isOnline && status === OrderStatus.SHIPPED
+            ? new Date(createdAt.getTime() + 36 * 60_000) // COD thu tiền lúc giao xong
+            : null;
       const deliveringAt = [OrderStatus.DELIVERING, OrderStatus.SHIPPED].includes(status)
         ? new Date(createdAt.getTime() + 18 * 60_000)
         : null;

@@ -12,10 +12,9 @@ Quản lý và nhân viên luôn bị khoá vào chi nhánh `branch_id` ghi tron
 | Biểu đồ doanh thu theo kỳ (7 ngày, 30 ngày, theo năm) | ✓ | ✓ | ✗ | ✗ |
 | Xem danh sách và chi tiết đơn | Toàn chuỗi | Chi nhánh mình | Chi nhánh mình | Đơn của mình |
 | Duyệt đơn COD `PENDING → CONFIRMED` (đơn online do cổng thanh toán tự xác nhận) | ✓ | ✓ | ✓ | ✗ |
-| Thu tiền COD `CONFIRMED → PAID` | ✓ | ✓ | ✓ | ✗ |
 | Tải ảnh minh chứng đóng gói / giao hàng (`POST /orders/:id/proof`) | ✓ | ✓ | ✓ | ✗ |
-| Bắt đầu giao `PAID → DELIVERING` (COD phải thu tiền trước, bắt buộc có ảnh đóng gói) | ✓ | ✓ | ✓ | ✗ |
-| Xác nhận đã giao `DELIVERING → SHIPPED` (bắt buộc có ảnh giao hàng) | ✓ | ✓ | ✓ | ✗ |
+| Bắt đầu giao `CONFIRMED → DELIVERING` (COD) hoặc `PAID → DELIVERING` (online), bắt buộc có ảnh đóng gói | ✓ | ✓ | ✓ | ✗ |
+| Xác nhận đã giao `DELIVERING → SHIPPED` (bắt buộc có ảnh giao hàng; đơn COD: đồng thời xác nhận đã thu tiền) | ✓ | ✓ | ✓ | ✗ |
 | Huỷ đơn chưa thanh toán (`PENDING`, `CONFIRMED`) | ✓ | ✓ | ✓ | Đơn của mình |
 | Huỷ đơn đã thanh toán `PAID → CANCELLED` (hoàn tiền) | ✓ | ✓ | ✗ | ✗ |
 | Xem tồn kho, lịch sử xuất nhập kho | Mọi chi nhánh | Chi nhánh mình | Chi nhánh mình (chỉ xem) | ✗ |

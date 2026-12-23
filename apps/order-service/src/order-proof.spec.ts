@@ -65,6 +65,17 @@ describe('Ảnh minh chứng đóng gói / giao hàng (POST /orders/:id/proof)',
     }
   });
 
+  it('Đơn COD đã xác nhận được tải ảnh đóng gói, đơn online chưa thanh toán thì không', async () => {
+    currentOrder.status = OrderStatus.CONFIRMED;
+    currentOrder.payment_method = 'MOMO';
+    await expect(controller.uploadDeliveryProof('o-1', 'PACKING', [img()], staff)).rejects.toMatchObject({
+      status: HttpStatus.BAD_REQUEST,
+    });
+    currentOrder.payment_method = 'COD';
+    const saved = await controller.uploadDeliveryProof('o-1', 'PACKING', [img()], staff);
+    expect(saved.packing_proof_urls).toHaveLength(1);
+  });
+
   it('Ảnh giao hàng chỉ nhận khi đơn đang giao', async () => {
     await expect(controller.uploadDeliveryProof('o-1', 'DELIVERY', [img()], staff)).rejects.toMatchObject({
       status: HttpStatus.BAD_REQUEST,

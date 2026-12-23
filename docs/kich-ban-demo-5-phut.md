@@ -138,7 +138,7 @@ sequenceDiagram
   2. Xem danh sách đơn hàng quản trị:
 * **Chỉ cho thầy thấy:** 
   * Cột chi nhánh: **100% các đơn hiển thị đều có mã `br-01`**. Hoàn toàn không nhìn thấy bất kỳ đơn hàng nào của chi nhánh `br-02` (Q7).
-  * Thử chuyển 1 đơn COD từ `CONFIRMED` sang `PAID` (đã thu tiền), rồi chụp ảnh đóng gói để bắt đầu giao.
+  * Thử giao 1 đơn COD: chụp ảnh đóng gói để bắt đầu giao (`DELIVERING`), giao xong thu tiền rồi chụp ảnh và xác nhận đã giao (`SHIPPED`).
 * **Lời nói với thầy:** 
   > *"Tại API Gateway và Order Controller, hệ thống tự động trích xuất `branch_id` từ JWT Claims của Quản lý và ép cứng câu truy vấn `WHERE branch_id = :userBranch`. Client không thể can thiệp URL để xem trộm đơn của chi nhánh khác."*
 

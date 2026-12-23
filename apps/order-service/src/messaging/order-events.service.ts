@@ -26,6 +26,7 @@ export function buildOrderEventPayload(order: Order, extra: { oldStatus?: OrderS
     oldStatus: extra.oldStatus ?? null,
     totalAmount: Number(order.total_amount) || 0,
     paymentMethod: order.payment_method || 'COD',
+    paidAt: order.paid_at ? new Date(order.paid_at).toISOString() : null,
     occurredAt: new Date().toISOString(),
   };
 }

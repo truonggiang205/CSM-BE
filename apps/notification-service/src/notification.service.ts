@@ -17,6 +17,7 @@ export interface OrderEventPayload {
   oldStatus?: string | null;
   totalAmount?: number;
   paymentMethod?: string;
+  paidAt?: string | null;
   occurredAt?: string;
 }
 
@@ -79,7 +80,10 @@ export function buildOrderNotification(eventType: string, payload: OrderEventPay
       return {
         type: 'ORDER_DELIVERING',
         title: 'Đơn hàng đang được giao',
-        message: `Đơn ${code} đang trên đường giao đến bạn.`,
+        message:
+          isCod && !payload.paidAt
+            ? `Đơn ${code} đang trên đường giao đến bạn. Bạn chuẩn bị ${total} để thanh toán khi nhận hàng nhé.`
+            : `Đơn ${code} đang trên đường giao đến bạn.`,
         link,
       };
     case 'SHIPPED':
@@ -90,7 +94,9 @@ export function buildOrderNotification(eventType: string, payload: OrderEventPay
         link,
       };
     case 'CANCELLED': {
-      const wasPaid = payload.oldStatus === 'PAID' || payload.oldStatus === 'DELIVERING';
+      // Đơn COD đang giao chưa thu tiền thì không có gì để hoàn
+      const wasPaid =
+        payload.oldStatus === 'PAID' || (payload.oldStatus === 'DELIVERING' && (!isCod || Boolean(payload.paidAt)));
       return {
         type: 'ORDER_CANCELLED',
         title: 'Đơn hàng đã bị huỷ',

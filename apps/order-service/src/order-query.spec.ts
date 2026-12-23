@@ -265,6 +265,8 @@ describe('Order Service Query Tests (CSM-29: GET /orders/my, GET /orders, GET /o
       const unpaidClause = qbState.whereClauses.find((c: string) => c.includes("order.status = 'PENDING'"));
       expect(unpaidClause).toContain("order.status = 'CONFIRMED'");
       expect(unpaidClause).toContain("'COD'");
+      // COD đang giao chưa thu tiền cũng là chưa thanh toán
+      expect(unpaidClause).toContain("order.status = 'DELIVERING' AND order.paid_at IS NULL");
       expect(qbState.params.status).toBeUndefined();
     });
 
