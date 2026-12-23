@@ -62,7 +62,8 @@ describe('Khuyến mãi trên MySQL thật', () => {
       discount_type: DiscountType.PERCENTAGE,
       discount_value: 10,
       max_discount_amount: 20000,
-      start_date: new Date().toISOString(),
+      // Cột datetime làm tròn tới giây, lùi 30 giây để mã chắc chắn đã có hiệu lực
+      start_date: new Date(Date.now() - 30_000).toISOString(),
       end_date: new Date(Date.now() + 2 * 86_400_000).toISOString(),
       scope: VoucherScope.CATEGORY,
       scope_targets: [{ id: 'cat-drink', name: 'Đồ uống' }],
