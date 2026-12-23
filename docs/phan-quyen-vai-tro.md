@@ -18,8 +18,10 @@ Quản lý và nhân viên luôn bị khoá vào chi nhánh `branch_id` ghi tron
 | Xác nhận đã giao `DELIVERING → SHIPPED` (bắt buộc có ảnh giao hàng) | ✓ | ✓ | ✓ | ✗ |
 | Huỷ đơn chưa thanh toán (`PENDING`, `CONFIRMED`) | ✓ | ✓ | ✓ | Đơn của mình |
 | Huỷ đơn đã thanh toán `PAID → CANCELLED` (hoàn tiền) | ✓ | ✓ | ✗ | ✗ |
-| Xem tồn kho, lịch sử xuất nhập kho | Mọi chi nhánh | Chi nhánh mình | Chi nhánh mình (chỉ xem) | ✗ |
-| Nhập kho (`POST /inventory/add-stock`) | ✓ | Chi nhánh mình | ✗ | ✗ |
+| Xem tồn kho, lịch sử xuất nhập kho | Mọi chi nhánh | Chi nhánh mình (chỉ xem) | Chi nhánh mình (chỉ xem) | ✗ |
+| Nhập kho (`POST /inventory/add-stock`) | ✓ | ✗ (chỉ xem) | ✗ | ✗ |
+| Xem dòng tiền về công ty (`GET /orders/cash/*`) | Mọi chi nhánh | Chi nhánh mình (chỉ xem) | ✗ | ✗ |
+| Xác nhận đã nhận tiền COD chi nhánh nộp (`POST /orders/cash/remittances`) | ✓ | ✗ | ✗ | ✗ |
 | Giao diện trang chủ (banner, thông báo, khu sản phẩm) | ✓ | Chi nhánh mình | ✗ | ✗ |
 | Đánh dấu sản phẩm nổi bật | ✓ | ✓ | ✗ | ✗ |
 | Thêm, sửa, ẩn sản phẩm và danh mục | ✓ | ✗ | ✗ | ✗ |
@@ -34,12 +36,19 @@ Quản lý và nhân viên luôn bị khoá vào chi nhánh `branch_id` ghi tron
 
 - Nhân viên đứng quầy cần xử lý trọn vòng đời đơn của chi nhánh: duyệt đơn, thu tiền khi giao COD, giao hàng và huỷ đơn khi khách đổi ý hoặc hết hàng.
 - Huỷ đơn **đã thanh toán** phát sinh hoàn tiền cho khách, nên cần quản lý chi nhánh chịu trách nhiệm.
-- Nhân viên cần tra tồn kho để tư vấn khách, nhưng **nhập kho** làm thay đổi số liệu tài sản nên do quản lý thực hiện. Khi thấy hàng sắp hết, nhân viên báo quản lý.
+- Nhân viên cần tra tồn kho để tư vấn khách, nhưng **nhập kho** làm thay đổi số liệu tài sản nên do công ty (admin) thực hiện.
 - Báo cáo doanh thu theo kỳ và danh sách tài khoản (email, số điện thoại) là thông tin quản trị, nhân viên không cần.
+
+## Quy trình tiền và hàng về công ty
+
+- **Hàng:** công ty (`ADMIN`) nhập hàng cho từng chi nhánh. Quản lý và nhân viên chỉ xem tồn kho, cảnh báo sắp hết và lịch sử xuất nhập.
+- **Tiền online** (ATM, MoMo, ZaloPay): khách trả thẳng vào tài khoản công ty.
+- **Tiền COD:** chi nhánh thu của khách khi giao xong, số tiền được tính là *đang giữ tại chi nhánh*. Khi chi nhánh nộp tiền, admin đối chiếu từng đơn rồi xác nhận đã nhận, hệ thống tạo **phiếu nộp tiền**. Quản lý chi nhánh chỉ xem số tiền và phiếu của chi nhánh mình.
+- Số tiền trên phiếu do server cộng từ các đơn được chọn. Mỗi đơn chỉ nằm trong một phiếu, kể cả khi hai admin bấm xác nhận cùng lúc.
 
 ## Nơi kiểm tra quyền
 
-- **BE (nguồn quyết định):** `order.controller.ts` (`updateOrderStatus`, `getAllOrders`, `getOrderById`), `inventory-service` `RolesGuard`, `auth.service.ts` (`getUsers`), `store-settings.controller.ts`, `discount.controller.ts`, `storefront.controller.ts`, `notification.controller.ts`.
+- **BE (nguồn quyết định):** `order.controller.ts` (`updateOrderStatus`, `getAllOrders`, `getOrderById`), `inventory-service` `RolesGuard`, `auth.service.ts` (`getUsers`), `store-settings.controller.ts`, `cash.controller.ts`, `discount.controller.ts`, `storefront.controller.ts`, `notification.controller.ts`.
 - **Danh tính người dùng:** API Gateway xác thực JWT rồi gắn `x-user-id`, `x-user-role`, `x-branch-id` kèm `x-gateway-auth` (= `INTERNAL_SECRET`). Mỗi service con chạy middleware `trustGatewayIdentityHeaders()` (`libs/config`): request không đến từ Gateway hay service nội bộ sẽ bị xoá các header này, nên gọi thẳng vào cổng 3002–3007 không giả được quyền ADMIN.
 - **FE (ẩn menu, chặn route, ẩn nút):** `src/routes/index.tsx`, `src/layouts/AdminLayout.tsx`, `DashboardPage.tsx`, `InventoryPage.tsx`, `OrderDetailDrawer.tsx`.
 

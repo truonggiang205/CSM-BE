@@ -39,6 +39,7 @@ Repo này chứa **backend** viết theo kiến trúc **microservices** bằng N
 - Phân quyền **RBAC** với 4 vai trò: `ADMIN`, `BRANCH_MANAGER`, `STAFF`, `CUSTOMER`. Quản lý và nhân viên bị khoá vào chi nhánh của mình.
 - Xử lý đơn theo máy trạng thái `PENDING → CONFIRMED → PAID → DELIVERING → SHIPPED` (hoặc `CANCELLED`), bắt buộc **ảnh minh chứng** khi đóng gói và khi giao.
 - Quản lý tồn kho đa chi nhánh, nhập kho, cảnh báo sắp hết hàng, **sổ biến động kho** (nhập, giữ chỗ, trừ, hoàn).
+- **Tiền và hàng về công ty:** chỉ công ty (`ADMIN`) nhập hàng cho chi nhánh; tiền online vào thẳng công ty; tiền COD chi nhánh thu được theo dõi tới khi admin xác nhận đã nhận (phiếu nộp tiền), quản lý chi nhánh chỉ xem.
 - Quản lý sản phẩm, danh mục, chi nhánh, người dùng (khoá/mở khoá tài khoản).
 - Quản lý khuyến mãi: voucher (toàn đơn, theo sản phẩm, theo nhóm sản phẩm, theo khung giờ trong ngày), Flash Sale và combo có **suất theo từng chi nhánh**.
 - Tuỳ biến trang chủ (banner, popup, thanh thông báo, khu "CSM chọn", bố cục trang chủ) và cài đặt cửa hàng (phí ship, mốc freeship, hotline, phương thức thanh toán).

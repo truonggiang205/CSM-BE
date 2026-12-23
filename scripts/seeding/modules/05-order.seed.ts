@@ -1,3 +1,4 @@
+import { CashRemittance } from '../../../apps/order-service/src/entities/cash-remittance.entity';
 import { Order, OrderStatus } from '../../../apps/order-service/src/entities/order.entity';
 import { OrderItem } from '../../../apps/order-service/src/entities/order-item.entity';
 import { OrderReview } from '../../../apps/order-service/src/entities/order-review.entity';
@@ -467,6 +468,39 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         });
       }
     }
+
+    // Tiền COD của các đơn giao xong trước hôm nay đã nộp về công ty, mỗi chi nhánh một phiếu;
+    // đơn giao hôm nay còn giữ ở chi nhánh để demo bước công ty xác nhận nhận tiền
+    const startOfToday = new Date().setHours(0, 0, 0, 0);
+    const codByBranch = new Map<string, Array<Partial<Order>>>();
+    for (const order of ordersToInsert) {
+      if (order.payment_method !== 'COD' || !order.shipped_at || order.shipped_at.getTime() >= startOfToday) continue;
+      codByBranch.set(order.branch_id!, [...(codByBranch.get(order.branch_id!) || []), order]);
+    }
+    const remittances = Array.from(codByBranch, ([branchId, orders]) => {
+      const id = seedUuid(`remittance:${orders[0].id}`);
+      orders.forEach((order) => (order.remittance_id = id));
+      return {
+        id,
+        branch_id: branchId,
+        amount: orders.reduce((sum, order) => sum + Number(order.total_amount), 0),
+        order_count: orders.length,
+        note: 'Nộp tiền COD các ngày trước (dữ liệu demo)',
+        received_by: admin.email,
+        created_at: new Date(startOfToday),
+      };
+    });
+    if (remittances.length > 0) {
+      await em.createQueryBuilder().insert().into(CashRemittance).values(remittances).orIgnore().execute();
+    }
+    ctx.reports.push({
+      database: 'csm_order',
+      table: 'cash_remittances',
+      created: remittances.length,
+      skipped: 0,
+      total: await em.getRepository(CashRemittance).count(),
+      notes: 'COD giao trước hôm nay đã nộp về công ty',
+    });
 
     for (const chunk of chunkArray(ordersToInsert, 60)) {
       await orderRepo.createQueryBuilder().insert().into(Order).values(chunk).orIgnore().execute();

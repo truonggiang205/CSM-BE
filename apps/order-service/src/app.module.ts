@@ -12,6 +12,9 @@ import { StoreSetting } from './entities/store-setting.entity';
 import { StoreSettingsService } from './settings/store-settings.service';
 import { StoreSettingsController } from './settings/store-settings.controller';
 import { OutboxEvent } from './entities/outbox-event.entity';
+import { CashRemittance } from './entities/cash-remittance.entity';
+import { CashController } from './cash/cash.controller';
+import { CashService } from './cash/cash.service';
 import { OrderEventsService } from './messaging/order-events.service';
 
 @Module({
@@ -30,7 +33,7 @@ import { OrderEventsService } from './messaging/order-events.service';
       useFactory: (configService: ConfigService) => ({
         type: 'mysql',
         url: configService.getOrThrow<string>('ORDER_DB_URL'),
-        entities: [Order, OrderItem, OrderReview, StoreSetting, OutboxEvent],
+        entities: [Order, OrderItem, OrderReview, StoreSetting, OutboxEvent, CashRemittance],
         synchronize:
           configService.get<string>('NODE_ENV') === 'development' ||
           configService.get<string>('DB_SYNC') === 'true',
@@ -43,7 +46,7 @@ import { OrderEventsService } from './messaging/order-events.service';
 
       inject: [ConfigService],
     }),
-    TypeOrmModule.forFeature([Order, OrderItem, OrderReview, StoreSetting, OutboxEvent]),
+    TypeOrmModule.forFeature([Order, OrderItem, OrderReview, StoreSetting, OutboxEvent, CashRemittance]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
@@ -52,7 +55,7 @@ import { OrderEventsService } from './messaging/order-events.service';
       inject: [ConfigService],
     }),
   ],
-  controllers: [OrderController, StoreSettingsController, ProofFileController],
-  providers: [StoreSettingsService, OrderEventsService],
+  controllers: [CashController, OrderController, StoreSettingsController, ProofFileController],
+  providers: [StoreSettingsService, OrderEventsService, CashService],
 })
 export class AppModule {}
