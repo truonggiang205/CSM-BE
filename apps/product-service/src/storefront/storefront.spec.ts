@@ -1,4 +1,7 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { UpsertGreetingDto } from '../dto/storefront.dto';
 import { StorefrontController, normalizeLayoutBlocks } from './storefront.controller';
 import { resolveWritableBranch, assertCanManage, isLive, normalizeBranchId } from './storefront.access';
 
@@ -59,6 +62,7 @@ describe('StorefrontController', () => {
   let productRepo: any;
   let announcementRepo: any;
   let layoutRepo: any;
+  let greetingRepo: any;
 
   beforeEach(() => {
     bannerRepo = {
@@ -96,7 +100,22 @@ describe('StorefrontController', () => {
       save: jest.fn(async (d) => d),
       delete: jest.fn(async () => ({})),
     };
-    controller = new StorefrontController(bannerRepo, sectionRepo, itemRepo, productRepo, announcementRepo, layoutRepo);
+    greetingRepo = {
+      find: jest.fn(async () => []),
+      findOne: jest.fn(async () => null),
+      create: jest.fn((d) => ({ id: 'gr-1', ...d })),
+      save: jest.fn(async (d) => d),
+      delete: jest.fn(async () => ({})),
+    };
+    controller = new StorefrontController(
+      bannerRepo,
+      sectionRepo,
+      itemRepo,
+      productRepo,
+      announcementRepo,
+      layoutRepo,
+      greetingRepo,
+    );
   });
 
   it('manager creating a banner is forced to own branch', async () => {
@@ -336,5 +355,58 @@ describe('StorefrontController', () => {
     expect(res.branch_id).toBe('br-01');
     expect(res.blocks[0]).toEqual({ key: 'SPIN_WHEEL', visible: false });
     expect(layoutRepo.save.mock.calls[0][0]).toMatchObject({ branch_id: 'br-01', updated_by: 'u-m1' });
+  });
+
+  describe('banner chào theo khung giờ', () => {
+    const slot = (key: string, extra: any = {}) => ({ key, items: [], ...extra });
+
+    it('trả null khi chưa cấu hình, ưu tiên bản chi nhánh rồi tới toàn chuỗi', async () => {
+      expect((await controller.getHome('br-01')).greeting).toBeNull();
+
+      greetingRepo.find.mockResolvedValue([
+        { branch_id: null, slots: [slot('NIGHT', { title: 'Toàn chuỗi' })] },
+        { branch_id: 'br-01', slots: [slot('NIGHT', { title: 'Quận 1' })] },
+      ]);
+      const own = (await controller.getHome('br-01')).greeting!;
+      expect(own.map((s) => s.key)).toEqual(['MORNING', 'NOON', 'AFTERNOON', 'NIGHT']);
+      expect(own[3].title).toBe('Quận 1');
+      expect((await controller.getHome('br-02')).greeting![3].title).toBe('Toàn chuỗi');
+    });
+
+    it('quản lý chỉ lưu được cho chi nhánh mình, chuỗi trống thành null', async () => {
+      productRepo.find.mockResolvedValue([{ id: 'p1' }]);
+      const body: any = { slots: [slot('NOON', { title: '  ', badge: ' Trưa ', items: [{ product_id: 'p1', tag: '' }] })] };
+      await expect(controller.upsertGreeting(MANAGER_BR1, { ...body, branch_id: 'global' })).rejects.toThrow(
+        ForbiddenException,
+      );
+      const saved = await controller.upsertGreeting(MANAGER_BR1, body);
+      expect(saved.branch_id).toBe('br-01');
+      expect(saved.slots[1]).toMatchObject({ title: null, badge: 'Trưa', items: [{ product_id: 'p1', tag: null }] });
+      expect(greetingRepo.save.mock.calls[0][0]).toMatchObject({ branch_id: 'br-01', updated_by: 'u-m1' });
+    });
+
+    it('từ chối khung giờ trùng, sản phẩm trùng và sản phẩm không tồn tại', async () => {
+      await expect(
+        controller.upsertGreeting(ADMIN, { slots: [slot('NOON'), slot('NOON')] } as any),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        controller.upsertGreeting(ADMIN, {
+          slots: [slot('NOON', { items: [{ product_id: 'p1' }, { product_id: 'p1' }] })],
+        } as any),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        controller.upsertGreeting(ADMIN, { slots: [slot('NOON', { items: [{ product_id: 'x' }] })] } as any),
+      ).rejects.toThrow(NotFoundException);
+      expect(greetingRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('nút bấm chỉ nhận đường dẫn trong web', async () => {
+      const errorsFor = async (cta_link: string) =>
+        (await validate(plainToInstance(UpsertGreetingDto, { slots: [slot('NOON', { cta_link })] }))).length;
+      expect(await errorsFor('/products?q=mì')).toBe(0);
+      expect(await errorsFor('')).toBe(0);
+      expect(await errorsFor('javascript:alert(1)')).toBe(1);
+      expect(await errorsFor('//evil.example')).toBe(1);
+    });
   });
 });

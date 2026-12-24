@@ -14,7 +14,8 @@ export class RefreshToken {
   @Column({ type: 'varchar', length: 36 })
   user_id: string;
 
-  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  // Khoá ngoại do migration 007 tạo (có dọn phiên mồ côi và đồng bộ collation trước), không để synchronize tự tạo
+  @ManyToOne(() => User, { onDelete: 'CASCADE', createForeignKeyConstraints: false })
   @JoinColumn({ name: 'user_id' })
   user?: User;
 

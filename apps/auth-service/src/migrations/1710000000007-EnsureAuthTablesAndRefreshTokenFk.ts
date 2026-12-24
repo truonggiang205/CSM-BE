@@ -1,8 +1,8 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
- * Đảm bảo bảng refresh_tokens và email_verifications tồn tại với charset/collation
- * đồng bộ với bảng users (utf8mb4_unicode_ci) và bổ sung khoá ngoại
+ * Đảm bảo bảng refresh_tokens và email_verifications tồn tại, refresh_tokens cùng collation
+ * với bảng users, và bổ sung khoá ngoại
  * refresh_tokens.user_id -> users.id (ON DELETE CASCADE).
  * An toàn khi chạy lại trên schema đã có sẵn dữ liệu.
  */
@@ -20,6 +20,15 @@ export class EnsureAuthTablesAndRefreshTokenFk1710000000007 implements Migration
       [constraintName],
     );
     return Number(rows?.[0]?.cnt ?? 0) > 0;
+  }
+
+  private async columnCollation(queryRunner: QueryRunner, table: string, column: string): Promise<string | null> {
+    const rows = await queryRunner.query(
+      `SELECT COLLATION_NAME AS collation FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+      [table, column],
+    );
+    return rows?.[0]?.collation ?? null;
   }
 
   public async up(queryRunner: QueryRunner): Promise<void> {
@@ -47,10 +56,16 @@ export class EnsureAuthTablesAndRefreshTokenFk1710000000007 implements Migration
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
-    // Đồng bộ charset/collation của refresh_tokens với bảng users trước khi gắn FK
-    await queryRunner.query(
-      `ALTER TABLE \`refresh_tokens\` CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
-    );
+    // Khoá ngoại đòi hai cột cùng collation. Bảng users có thể do migration hoặc synchronize tạo,
+    // nên lấy theo collation thật của users.id thay vì ghi cứng.
+    const usersCollation = await this.columnCollation(queryRunner, 'users', 'id');
+    const tokensCollation = await this.columnCollation(queryRunner, 'refresh_tokens', 'user_id');
+    if (usersCollation && usersCollation !== tokensCollation) {
+      const charset = usersCollation.split('_')[0];
+      await queryRunner.query(
+        `ALTER TABLE \`refresh_tokens\` CONVERT TO CHARACTER SET ${charset} COLLATE ${usersCollation}`,
+      );
+    }
 
     if (!(await this.hasForeignKey(queryRunner, 'FK_refresh_tokens_user_id'))) {
       // Xoá bản ghi refresh_tokens mồ côi (nếu có) để tránh lỗi ràng buộc khoá ngoại

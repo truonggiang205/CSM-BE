@@ -50,6 +50,11 @@ export class Voucher {
   @Column({ default: true })
   is_active: boolean;
 
+  /** Mã trúng thưởng Vòng Quay chỉ chủ nhân dùng được; null = mã dùng chung */
+  @Index()
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  owner_user_id?: string | null;
+
   @CreateDateColumn()
   created_at: Date;
 

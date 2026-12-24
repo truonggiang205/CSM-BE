@@ -15,7 +15,7 @@ async function main() {
     process.exit(1);
   }
 
-  console.log(`🛠️  Đang chạy TypeORM migrations (${target || 'all 6 services'})...`);
+  console.log(`🛠️  Đang chạy TypeORM migrations (${target || 'tất cả service'})...`);
 
   try {
     for (const [name, dataSource] of selected) {

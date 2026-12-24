@@ -8,8 +8,7 @@ export interface SeedProfile {
   customerCount: number;
   refreshTokenCount: number;
   emailVerificationCount: number;
-  categoryCount: number; // up to 18
-  productCount: number; // 30 / 220 / 400
+  productCount: number; // tối đa bằng số sản phẩm trong catalog
   bannerCount: number;
   announcementCount: number;
   wishlistCount: number;
@@ -32,7 +31,6 @@ export const SEED_PROFILES: Record<SeedProfileName, SeedProfile> = {
     customerCount: 15,
     refreshTokenCount: 8,
     emailVerificationCount: 4,
-    categoryCount: 6,
     productCount: 32,
     bannerCount: 7,
     announcementCount: 5,
@@ -54,8 +52,7 @@ export const SEED_PROFILES: Record<SeedProfileName, SeedProfile> = {
     customerCount: 110,
     refreshTokenCount: 42,
     emailVerificationCount: 14,
-    categoryCount: 18,
-    productCount: 220,
+    productCount: 226,
     bannerCount: 16,
     announcementCount: 12,
     wishlistCount: 180,
@@ -76,7 +73,6 @@ export const SEED_PROFILES: Record<SeedProfileName, SeedProfile> = {
     customerCount: 480,
     refreshTokenCount: 240,
     emailVerificationCount: 72,
-    categoryCount: 12,
     productCount: 226,
     bannerCount: 48,
     announcementCount: 36,
@@ -159,7 +155,8 @@ const FIRST_NAMES = [
   'Tâm', 'Tân', 'Thảo', 'Thịnh', 'Thư', 'Tiến', 'Trang', 'Trinh', 'Trung', 'Tú',
   'Tuấn', 'Tùng', 'Uyên', 'Vân', 'Việt', 'Vinh', 'Vy', 'Yến',
 ];
-const EMAIL_DOMAINS = ['gmail.com', 'outlook.com', 'yahoo.com.vn', 'icloud.com', 'csm.vn'];
+// Tên miền dành riêng cho ví dụ (RFC 2606): thư gửi nhầm từ dữ liệu demo không tới người thật
+const EMAIL_DOMAINS = ['example.com', 'example.net', 'example.org'];
 const PHONE_PREFIXES = ['090', '091', '093', '094', '096', '097', '098', '086', '083', '085', '070', '079', '032', '035', '038'];
 
 export function generateVietnameseName(rng: () => number): string {
@@ -274,6 +271,27 @@ export const CATEGORY_IMAGE_POOLS: Record<string, string[]> = {
     'https://images.unsplash.com/photo-1563805042-7684c019e1cb?auto=format&fit=crop&w=600&q=80',
   ],
 };
+
+/** Địa chỉ nhận hàng minh hoạ tại TP.HCM cho đơn hàng demo */
+export const DELIVERY_ADDRESSES = [
+  '12 Nguyễn Huệ, Phường Bến Nghé, Quận 1, TP.HCM',
+  '45 Lý Tự Trọng, Phường Bến Thành, Quận 1, TP.HCM',
+  '88 Nguyễn Thị Thập, Phường Tân Hưng, Quận 7, TP.HCM',
+  '150 Huỳnh Tấn Phát, Phường Tân Thuận Đông, Quận 7, TP.HCM',
+  '27 Bạch Đằng, Phường 15, Quận Bình Thạnh, TP.HCM',
+  '61 Đinh Bộ Lĩnh, Phường 26, Quận Bình Thạnh, TP.HCM',
+  '33 Cách Mạng Tháng Tám, Phường 5, Quận 3, TP.HCM',
+  '102 Trường Chinh, Phường 12, Quận Tân Bình, TP.HCM',
+  '19 Hoàng Hoa Thám, Phường 13, Quận Tân Bình, TP.HCM',
+  '01 Võ Văn Ngân, Phường Linh Chiểu, TP. Thủ Đức, TP.HCM',
+];
+
+export const DELIVERY_NOTES = [
+  'Gọi trước khi giao giúp mình.',
+  'Giao giờ hành chính, gửi ở quầy lễ tân.',
+  'Cho mình xin thêm ống hút.',
+  'Nhà trong hẻm, tới đầu hẻm gọi mình ra lấy.',
+];
 
 export const REVIEW_COMMENTS_BY_RATING: Record<number, string[]> = {
   5: [

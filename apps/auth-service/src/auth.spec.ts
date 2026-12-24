@@ -180,11 +180,14 @@ describe('Auth Service Flow Test (Register / Login / Refresh)', () => {
       expect(res.user.phone).toBe('0901234567');
     });
 
-    it('Đăng ký với SĐT sai định dạng -> Ném BadRequestException (400)', async () => {
-      await expect(
-        authService.register({ email: 'badphone@csm.vn', password: 'Password123!', phone: '12345' }),
-      ).rejects.toThrow(BadRequestException);
-    });
+    it.each(['12345', '09123456789', '00912345678', '+849123456789', '+840912345678'])(
+      'Đăng ký với SĐT sai định dạng %s -> Ném BadRequestException (400)',
+      async (phone) => {
+        await expect(
+          authService.register({ email: 'badphone@csm.vn', password: 'Password123!', phone }),
+        ).rejects.toThrow(BadRequestException);
+      },
+    );
 
     it('Đăng ký với email trùng lặp -> Ném ConflictException (409)', async () => {
       await authService.register({ email: 'duplicate@csm.vn', password: 'Password123!' });

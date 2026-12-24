@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { User, UserRole } from '../../../apps/auth-service/src/entities/user.entity';
 import { RefreshToken } from '../../../apps/auth-service/src/entities/refresh-token.entity';
@@ -32,8 +33,8 @@ export async function seedAuthModule(ctx: SeedContext): Promise<void> {
     [UserRole.STAFF]: await bcrypt.hash(rolePasswords[UserRole.STAFF], salt),
     [UserRole.CUSTOMER]: await bcrypt.hash(rolePasswords[UserRole.CUSTOMER], salt),
   };
-  const otpHash123456 = await bcrypt.hash('123456', salt);
-  const otpHash654321 = await bcrypt.hash('654321', salt);
+  // Mã OTP ngẫu nhiên, không in ra: nếu dùng mã cố định thì ai đọc repo cũng đặt lại được mật khẩu tài khoản demo
+  const unknownOtpHash = await bcrypt.hash(randomBytes(16).toString('hex'), salt);
 
   const avatarPool = Object.values(MEDIA.avatars);
   const branchIds = Array.from({ length: profile.branchesActive }, (_, i) => `br-0${i + 1}`);
@@ -243,7 +244,7 @@ export async function seedAuthModule(ctx: SeedContext): Promise<void> {
       is_locked: false,
       failed_login_attempts: 2,
       locked_until: null,
-      reset_code_hash: otpHash123456,
+      reset_code_hash: unknownOtpHash,
       reset_code_expires_at: daysFromNow(0, 1),
       reset_code_sent_at: new Date(),
       reset_code_attempts: 1,
@@ -310,7 +311,7 @@ export async function seedAuthModule(ctx: SeedContext): Promise<void> {
       is_locked: isLocked,
       failed_login_attempts: i % 19 === 0 ? randInt(rng, 1, 3) : 0,
       locked_until: i % 40 === 3 ? daysFromNow(0, 1) : null,
-      reset_code_hash: hasResetOtp ? otpHash654321 : null,
+      reset_code_hash: hasResetOtp ? unknownOtpHash : null,
       reset_code_expires_at: hasResetOtp ? daysFromNow(0, 1) : null,
       reset_code_sent_at: hasResetOtp ? new Date() : null,
       reset_code_attempts: hasResetOtp ? randInt(rng, 0, 2) : 0,
@@ -352,7 +353,10 @@ export async function seedAuthModule(ctx: SeedContext): Promise<void> {
     }
 
     const allUsers = await userRepo.find();
-    for (const u of allUsers) {
+    // Chỉ gắn đơn hàng, đánh giá, thông báo demo vào tài khoản demo, không đụng tới khách đã đăng ký thật
+    const seededEmails = new Set(userRows.map((r) => r.email));
+    const seededUsers = allUsers.filter((u) => seededEmails.has(u.email));
+    for (const u of seededUsers) {
       ctx.usersByEmail.set(u.email, u);
       if (u.role === UserRole.CUSTOMER && !u.is_locked) ctx.customers.push(u);
       else if (u.role === UserRole.STAFF) ctx.staffUsers.push(u);
@@ -374,7 +378,7 @@ export async function seedAuthModule(ctx: SeedContext): Promise<void> {
     for (let i = 0; i < profile.refreshTokenCount; i++) {
       const id = seedUuid(`rt:${i}`);
       if (existingRtIds.has(id)) continue;
-      const u = allUsers[i % allUsers.length];
+      const u = seededUsers[i % seededUsers.length];
       const mode = i % 10;
       const isRevoked = mode >= 6 && mode <= 7;
       const isExpired = mode >= 8;
@@ -403,13 +407,13 @@ export async function seedAuthModule(ctx: SeedContext): Promise<void> {
     const evToInsert: Array<Partial<EmailVerification>> = [];
     for (let i = 0; i < profile.emailVerificationCount; i++) {
       const name = generateVietnameseName(evRng);
-      const email = generateRealisticEmail(name, 9000 + i, evRng, 'gmail.com');
+      const email = generateRealisticEmail(name, 9000 + i, evRng);
       const expiredDays = randInt(evRng, 1, 5);
       if (existingEvEmails.has(email)) continue;
       const isExpired = i % 3 === 0;
       evToInsert.push({
         email,
-        code_hash: i % 2 === 0 ? otpHash123456 : otpHash654321,
+        code_hash: unknownOtpHash,
         expires_at: isExpired ? daysFromNow(-expiredDays) : daysFromNow(0, 1),
         sent_at: isExpired ? daysFromNow(-expiredDays, -1) : new Date(Date.now() - i * 30_000),
         attempts: i % 4,

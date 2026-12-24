@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { PaymentController, escapeHtml } from './payment.controller';
 import { HttpException, HttpStatus } from '@nestjs/common';
 import axios from 'axios';
+import { ledgerProviders } from './testing/fake-payment-repository';
 import * as jwt from 'jsonwebtoken';
 
 jest.mock('axios');
@@ -22,10 +23,11 @@ describe('PaymentController (Unit Tests)', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [PaymentController],
+      providers: ledgerProviders(),
     }).compile();
 
     controller = module.get<PaymentController>(PaymentController);
-    jest.clearAllMocks();
+    jest.resetAllMocks();
   });
 
   afterAll(() => {
@@ -229,7 +231,7 @@ describe('PaymentController (Unit Tests)', () => {
   describe('5. Tính Idempotency (gọi nhiều lần không trừ kho lần 2)', () => {
     it('Đơn hàng đã PAID: trả về 200 ngay và không gọi cập nhật trạng thái', async () => {
       const validToken = jwt.sign({ orderId: 'order-paid' }, SECRET, { expiresIn: '10m' });
-      mockedAxios.get.mockResolvedValueOnce({
+      mockedAxios.get.mockResolvedValue({
         data: {
           id: 'order-paid',
           total_amount: 100000,
@@ -251,7 +253,7 @@ describe('PaymentController (Unit Tests)', () => {
 
     it('Đơn hàng đã CONFIRMED (kho đã trừ): chỉ chuyển tiếp lên PAID, không trừ kho lần 2', async () => {
       const validToken = jwt.sign({ orderId: 'order-confirmed' }, SECRET, { expiresIn: '10m' });
-      mockedAxios.get.mockResolvedValueOnce({
+      mockedAxios.get.mockResolvedValue({
         data: {
           id: 'order-confirmed',
           total_amount: 100000,
@@ -278,43 +280,22 @@ describe('PaymentController (Unit Tests)', () => {
     });
   });
 
-  describe('6. Chuyển trạng thái khi PENDING (PENDING -> CONFIRMED -> PAID)', () => {
-    it('Đơn PENDING: gọi chuyển CONFIRMED (trừ kho) và chuyển PAID', async () => {
+  describe('6. Chuyển trạng thái khi PENDING (một bước PENDING -> PAID)', () => {
+    it('Đơn PENDING: chỉ gọi order-service một lần, không có khoảng hở để khách huỷ xen giữa', async () => {
       const validToken = jwt.sign({ orderId: 'order-pending' }, SECRET, { expiresIn: '10m' });
-      mockedAxios.get.mockResolvedValueOnce({
-        data: {
-          id: 'order-pending',
-          total_amount: 100000,
-          payment_method: 'MOMO',
-          status: 'PENDING',
-        },
+      mockedAxios.get.mockResolvedValue({
+        data: { id: 'order-pending', total_amount: 100000, payment_method: 'MOMO', status: 'PENDING' },
       });
+      mockedAxios.patch.mockResolvedValueOnce({ data: { id: 'order-pending', status: 'PAID' } });
 
-      mockedAxios.patch
-        .mockResolvedValueOnce({ data: { id: 'order-pending', status: 'CONFIRMED' } })
-        .mockResolvedValueOnce({ data: { id: 'order-pending', status: 'PAID' } });
+      const res = await controller.simulateSuccessPost({ orderId: 'order-pending', token: validToken }, '');
 
-      const res = await controller.simulateSuccessPost(
-        { orderId: 'order-pending', token: validToken },
-        '',
-      );
-
-      expect(res.success).toBe(true);
-      expect(res.status).toBe('PAID');
-      expect(res.idempotent).toBe(false);
-
-      expect(mockedAxios.patch).toHaveBeenCalledTimes(2);
-      expect(mockedAxios.patch).toHaveBeenNthCalledWith(
-        1,
-        'http://localhost:3004/orders/order-pending/status',
-        { status: 'CONFIRMED' },
-        { headers: { 'x-internal-secret': 'test-internal-secret' } },
-      );
-      expect(mockedAxios.patch).toHaveBeenNthCalledWith(
-        2,
+      expect(res).toMatchObject({ success: true, status: 'PAID', idempotent: false });
+      expect(mockedAxios.patch).toHaveBeenCalledTimes(1);
+      expect(mockedAxios.patch).toHaveBeenCalledWith(
         'http://localhost:3004/orders/order-pending/status',
         { status: 'PAID' },
-        { headers: { 'x-internal-secret': 'test-internal-secret' } },
+        expect.objectContaining({ headers: { 'x-internal-secret': 'test-internal-secret' } }),
       );
     });
   });

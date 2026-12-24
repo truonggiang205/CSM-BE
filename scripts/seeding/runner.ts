@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { createAllDataSources } from './config';
+import { assertSafeTarget, createAllDataSources } from './config';
 import { resolveSeedProfile } from './generators';
 import { createSeedContext } from './types';
 import { seedAuthModule } from './modules/01-auth.seed';
@@ -10,19 +10,20 @@ import { seedOrderModule } from './modules/05-order.seed';
 import { seedNotificationModule } from './modules/06-notification.seed';
 
 async function runComprehensiveSeed() {
+  assertSafeTarget('nạp dữ liệu demo');
   const startedAt = Date.now();
   const profile = resolveSeedProfile();
 
   console.log('======================================================================');
   console.log(`🚀 CSM COMPREHENSIVE DATA SEEDING | PROFILE: ${profile.name.toUpperCase()}`);
-  console.log('   6 Databases | 29 Tables | Bulk-Insert Idempotent | Realistic Volume');
+  console.log('   7 Databases | 30 Tables | Bulk-Insert Idempotent | Realistic Volume');
   console.log('======================================================================\n');
 
   const ds = createAllDataSources();
   const entries = Object.entries(ds) as Array<[keyof typeof ds, (typeof ds)[keyof typeof ds]]>;
 
   try {
-    console.log('🔌 Đang kết nối và đồng bộ migration cho 6 cơ sở dữ liệu MySQL...');
+    console.log('🔌 Đang kết nối và đồng bộ migration cho 7 cơ sở dữ liệu MySQL...');
     for (const [name, dataSource] of entries) {
       await dataSource.initialize();
       const ran = await dataSource.runMigrations();
@@ -44,7 +45,7 @@ async function runComprehensiveSeed() {
     console.log('📦 [4/6] Seeding Discount (vouchers, combos, combo_items, flash_sale_campaigns, flash_sale_items, spin_history)...');
     await seedDiscountModule(ctx);
 
-    console.log('📦 [5/6] Seeding Order + Cross-DB links (store_settings, orders, order_items, order_reviews, outbox_events, voucher_usages, flash_sale_purchases, stock_transactions)...');
+    console.log('📦 [5/6] Seeding Order + Cross-DB links (store_settings, orders, order_items, order_reviews, outbox_events, voucher_usages, flash_sale_purchases, stock_transactions, payments)...');
     await seedOrderModule(ctx);
 
     console.log('📦 [6/6] Seeding Notification (notifications, newsletter_subscribers)...');
@@ -82,4 +83,7 @@ async function runComprehensiveSeed() {
   }
 }
 
-runComprehensiveSeed();
+runComprehensiveSeed().catch((err) => {
+  console.error(`❌ ${err.message}`);
+  process.exit(1);
+});

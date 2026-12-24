@@ -7,6 +7,9 @@ import { RolesGuard } from './guards/roles.guard';
 import * as fs from 'fs';
 import * as path from 'path';
 
+/** Phần đầu của tệp PNG thật */
+const PNG_BYTES = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+
 describe('ProductController & RolesGuard Unit Tests', () => {
   let controller: ProductController;
   let rolesGuard: RolesGuard;
@@ -173,6 +176,16 @@ describe('ProductController & RolesGuard Unit Tests', () => {
       );
     });
 
+    it('2.4b Đuôi và MIME đúng nhưng nội dung không phải ảnh -> Ném 400 Bad Request', async () => {
+      const fake = {
+        originalname: 'fake.png',
+        mimetype: 'image/png',
+        size: 40,
+        buffer: Buffer.from('<script>alert(1)</script> not an image'),
+      } as Express.Multer.File;
+      await expect(controller.uploadProductImage('prod-uuid-1', fake)).rejects.toThrow('Nội dung tệp không phải ảnh hợp lệ');
+    });
+
     it('2.5 Upload ảnh cho sản phẩm không tồn tại -> Ném 404 Not Found', async () => {
       mockProductRepo.findOne.mockResolvedValue(null);
 
@@ -182,7 +195,7 @@ describe('ProductController & RolesGuard Unit Tests', () => {
         encoding: '7bit',
         mimetype: 'image/png',
         size: 1024,
-        buffer: Buffer.from('valid-png-data'),
+        buffer: PNG_BYTES,
         destination: '',
         filename: '',
         path: '',
@@ -203,7 +216,7 @@ describe('ProductController & RolesGuard Unit Tests', () => {
         encoding: '7bit',
         mimetype: 'image/png',
         size: 2048,
-        buffer: Buffer.from('valid-png-bytes'),
+        buffer: PNG_BYTES,
         destination: '',
         filename: '',
         path: '',
@@ -220,7 +233,7 @@ describe('ProductController & RolesGuard Unit Tests', () => {
       const savedFileName = path.basename(result.image_url);
       const savedFilePath = path.join(tempTestUploadDir, savedFileName);
       expect(fs.existsSync(savedFilePath)).toBe(true);
-      expect(fs.readFileSync(savedFilePath).toString()).toBe('valid-png-bytes');
+      expect(fs.readFileSync(savedFilePath).equals(PNG_BYTES)).toBe(true);
     });
 
     it('2.7 Upload ảnh hợp lệ định dạng WEBP (< 2MB) -> Thành công, lưu relative path .webp', async () => {
@@ -232,7 +245,7 @@ describe('ProductController & RolesGuard Unit Tests', () => {
         encoding: '7bit',
         mimetype: 'image/webp',
         size: 3072,
-        buffer: Buffer.from('webp-binary-data'),
+        buffer: Buffer.from('RIFF0000WEBPVP8 '),
         destination: '',
         filename: '',
         path: '',

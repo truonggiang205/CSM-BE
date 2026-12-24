@@ -98,11 +98,39 @@ function trustGatewayIdentityHeaders() {
   };
 }
 
+/**
+ * Tự tạo database của service nếu chưa có: volume MySQL cũ (tạo trước khi init.sql thêm schema mới)
+ * vẫn chạy được mà không phải tạo tay. Lỗi chỉ cảnh báo, TypeORM sẽ báo lỗi kết nối cụ thể sau đó.
+ */
+async function ensureDatabase(dbUrl) {
+  if (!dbUrl) return; // AppModule sẽ dừng và báo tên biến còn thiếu
+  try {
+    const parsed = new URL(dbUrl);
+    const dbName = parsed.pathname.replace(/^\//, '');
+    if (!/^[A-Za-z0-9_]+$/.test(dbName)) return;
+    const mysql = require('mysql2/promise');
+    const connection = await mysql.createConnection({
+      host: parsed.hostname || 'localhost',
+      port: parseInt(parsed.port || '3306', 10),
+      user: decodeURIComponent(parsed.username || 'root'),
+      password: decodeURIComponent(parsed.password || ''),
+      ssl: dbUrl.includes('ssl-mode=REQUIRED') ? { rejectUnauthorized: false } : undefined,
+    });
+    await connection.query(
+      `CREATE DATABASE IF NOT EXISTS \`${dbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
+    );
+    await connection.end();
+  } catch (err) {
+    console.warn('⚠️ Không tự tạo được database:', err?.message || err);
+  }
+}
+
 const messaging = require('./messaging');
 
 module.exports = {
   ...messaging,
   createEnvValidator,
+  ensureDatabase,
   requireEnv,
   trustGatewayIdentityHeaders,
   GATEWAY_AUTH_HEADER,

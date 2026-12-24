@@ -69,21 +69,6 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
         is_active: true,
       },
       {
-        code: 'SPIN15K',
-        description: 'Mã quà tặng từ Vòng Quay May Mắn CSM — Giảm 15.000đ cho đơn từ 50.000đ',
-        discount_type: DiscountType.FIXED_AMOUNT,
-        discount_value: 15000,
-        min_order_value: 50000,
-        max_discount_amount: null as any,
-        usage_limit: 300,
-        max_usage_per_user: 2,
-        used_count: 25,
-        start_date: daysFromNow(-14),
-        end_date: daysFromNow(30),
-        is_freeship: false,
-        is_active: true,
-      },
-      {
         code: 'EXPIRED50K',
         description: 'Chương trình khuyến mãi tháng trước (đã hết hạn)',
         discount_type: DiscountType.FIXED_AMOUNT,
@@ -185,25 +170,26 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
 
     // 2. Combos & ComboItems
     const comboImages = Object.values(MEDIA.combos);
-    const comboThemes = [
-      'Combo Sáng Năng Động',
-      'Combo Trưa Nhanh Gọn',
-      'Combo Ăn Vặt Cày Phim',
-      'Combo Tiệc Nhẹ Văn Phòng',
-      'Combo Học Bài Đêm Khuya',
-      'Combo Giải Nhiệt Mùa Hè',
-      'Combo Dinh Dưỡng Healthy',
-      'Combo Gia Đình Tiết Kiệm',
-      'Combo Cà Phê & Bánh Ngọt',
-      'Combo Picnic Cuối Tuần',
-      'Combo Mì Cay & Nước Ngọt',
-      'Combo Sữa & Snack Bé Yêu',
-      'Combo Tiện Ích Công Tác',
-      'Combo Thức Khuya Chạy Deadline',
-      'Combo Trà Chiều Thư Giãn',
-      'Combo Bữa Xế Nạp Năng Lượng',
-      'Combo Chăm Sóc Cá Nhân Nhanh',
-      'Combo Khuya Sinh Viên (Tạm ngưng)',
+    const DRINKS = ['Đồ uống & Giải khát', 'Nước Ngọt & Nước Khoáng'];
+    const comboThemes: Array<{ name: string; categories: string[] }> = [
+      { name: 'Combo Sáng Năng Động', categories: ['Bánh Mì & Bánh Ngọt Tươi', 'Đồ uống & Giải khát'] },
+      { name: 'Combo Trưa Nhanh Gọn', categories: ['Mì & Thức ăn nhanh', 'Nước Ngọt & Nước Khoáng'] },
+      { name: 'Combo Ăn Vặt Cày Phim', categories: ['Bánh kẹo & Snack', 'Nước Ngọt & Nước Khoáng'] },
+      { name: 'Combo Tiệc Nhẹ Văn Phòng', categories: ['Bánh kẹo & Snack', 'Bánh Mì & Bánh Ngọt Tươi', ...DRINKS] },
+      { name: 'Combo Học Bài Đêm Khuya', categories: ['Trà & Cà Phê Hòa Tan', 'Bánh kẹo & Snack'] },
+      { name: 'Combo Giải Nhiệt Mùa Hè', categories: DRINKS },
+      { name: 'Combo Sữa Mỗi Ngày', categories: ['Sữa & Sản phẩm từ sữa'] },
+      { name: 'Combo Bếp Gia Đình', categories: ['Gia Vị & Đồ Hộp', 'Mì & Thức ăn nhanh'] },
+      { name: 'Combo Cà Phê & Bánh Ngọt', categories: ['Trà & Cà Phê Hòa Tan', 'Bánh Mì & Bánh Ngọt Tươi'] },
+      { name: 'Combo Picnic Cuối Tuần', categories: ['Bánh kẹo & Snack', 'Gia Vị & Đồ Hộp', ...DRINKS] },
+      { name: 'Combo Mì Cay & Nước Ngọt', categories: ['Mì & Thức ăn nhanh', 'Nước Ngọt & Nước Khoáng'] },
+      { name: 'Combo Sữa & Snack Bé Yêu', categories: ['Sữa & Sản phẩm từ sữa', 'Bánh kẹo & Snack'] },
+      { name: 'Combo Dọn Nhà Sạch Bong', categories: ['Chăm Sóc Gia Đình & Giặt Giũ'] },
+      { name: 'Combo Thức Khuya Chạy Deadline', categories: ['Trà & Cà Phê Hòa Tan', 'Mì & Thức ăn nhanh'] },
+      { name: 'Combo Trà Chiều Thư Giãn', categories: ['Trà & Cà Phê Hòa Tan', 'Bánh kẹo & Snack'] },
+      { name: 'Combo Bữa Xế Nạp Năng Lượng', categories: ['Bánh Mì & Bánh Ngọt Tươi', 'Sữa & Sản phẩm từ sữa'] },
+      { name: 'Combo Góc Học Tập', categories: ['Văn Phòng Phẩm & Tiện Ích Nhanh'] },
+      { name: 'Combo Khuya Sinh Viên (Tạm ngưng)', categories: ['Mì & Thức ăn nhanh', 'Nước Ngọt & Nước Khoáng'] },
     ];
 
     let comboCreated = 0;
@@ -212,16 +198,21 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
     let ciSkipped = 0;
 
     for (let i = 0; i < profile.comboCount; i++) {
-      const name = i < comboThemes.length ? comboThemes[i] : `Combo Tiện Lợi CSM #${i + 1}`;
+      const theme = comboThemes[i % comboThemes.length];
+      const round = Math.floor(i / comboThemes.length);
+      const name = round === 0 ? theme.name : `${theme.name} ${round + 1}`;
       const isInactive = i === profile.comboCount - 1 || i % 9 === 8;
       let combo = await comboRepo.findOne({ where: { name }, relations: ['items'] });
 
       if (!combo) {
         const itemCount = randInt(rng, 2, 4);
+        // Lấy luân phiên từng danh mục của chủ đề để các món trong combo đi cùng nhau được
         const picked: typeof ctx.activeProducts = [];
-        for (let k = 0; k < itemCount; k++) {
-          const p = ctx.activeProducts[(i * 5 + k * 7) % ctx.activeProducts.length];
-          if (!picked.some((x) => x.id === p.id)) picked.push(p);
+        const pools = theme.categories.map((c) => ctx.activeProducts.filter((p) => p.category?.name === c));
+        for (let k = 0; picked.length < itemCount && k < itemCount * 4; k++) {
+          const pool = pools[k % pools.length];
+          const p = pool[(round + Math.floor(k / pools.length)) % pool.length];
+          if (p && !picked.some((x) => x.id === p.id)) picked.push(p);
         }
 
         let originalPrice = 0;
@@ -230,7 +221,7 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
           originalPrice += Number(p.base_price) * qty;
           return { prod: p, quantity: qty };
         });
-        const comboPrice = Math.max(15000, Math.round((originalPrice * (0.78 + (i % 4) * 0.03)) / 1000) * 1000);
+        const comboPrice = Math.round((originalPrice * (0.78 + (i % 4) * 0.03)) / 500) * 500;
 
         combo = await comboRepo.save(
           comboRepo.create({
@@ -418,12 +409,16 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
     const existingSpins = new Set(
       (await spinRepo.find({ select: ['user_id', 'spin_date'] })).map((s) => `${s.user_id}::${s.spin_date}`),
     );
+    // Khớp getSpinPrizes() của discount-service: mỗi lượt trúng có mã riêng, chỉ người trúng dùng được
     const prizes = [
-      { id: 'voucher_15k', label: 'Voucher giảm 15.000đ', code: 'SPIN15K' },
-      { id: 'freeship', label: 'Mã Freeship 15.000đ', code: 'FREESHIP100' },
-      { id: 'voucher_10pct', label: 'Voucher giảm 10%', code: 'CSM10PCT' },
-      { id: 'lucky_next_time', label: 'Chúc bạn may mắn lần sau', code: null },
+      { id: 'prize-10k', label: 'Voucher 10K', code: 'CSM10K', value: 10000 },
+      { id: 'prize-topping', label: 'Free Topping', code: 'TOPPINGFREE', value: 10000 },
+      { id: 'prize-drink15', label: 'Giảm 15% Nước', code: 'DRINK15', value: 15 },
+      { id: 'prize-freeship', label: 'Freeship Đơn', code: 'FREESHIP99', value: 10000 },
+      { id: 'prize-20k', label: 'Voucher 20K', code: 'CSM20KSPECIAL', value: 20000 },
+      { id: 'prize-luck', label: 'Chúc May Mắn', code: null, value: 0 },
     ];
+    const spinVouchers: Array<Partial<Voucher>> = [];
     const plannedSpinKeys = new Set<string>();
     const spinsToInsert: Array<Partial<SpinHistory>> = [];
     let spinSkipped = 0;
@@ -441,14 +436,37 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
         spinSkipped++;
         continue;
       }
+      const spunAt = daysFromNow(-daysBack);
+      const voucherCode = prize.code ? `${prize.code}-${seedUuid(`spin-code:${key}`).slice(0, 8).toUpperCase()}` : null;
+      if (voucherCode) {
+        spinVouchers.push({
+          id: seedUuid(`voucher:${voucherCode}`),
+          code: voucherCode,
+          description: `Phần thưởng Vòng Quay May Mắn: ${prize.label}`,
+          discount_type: prize.code === 'DRINK15' ? DiscountType.PERCENTAGE : DiscountType.FIXED_AMOUNT,
+          discount_value: prize.value,
+          min_order_value: 50000,
+          usage_limit: 1,
+          max_usage_per_user: 1,
+          used_count: 0,
+          start_date: spunAt,
+          end_date: new Date(spunAt.getTime() + 30 * 86_400_000),
+          is_freeship: prize.code === 'FREESHIP99',
+          is_active: true,
+          owner_user_id: cust.id,
+        });
+      }
       spinsToInsert.push({
         id: seedUuid(`spin:${key}`),
         user_id: cust.id,
         spin_date: spinDate,
         prize_id: prize.id,
         prize_label: prize.label,
-        voucher_code: prize.code,
+        voucher_code: voucherCode,
       });
+    }
+    for (const chunk of chunkArray(spinVouchers, 50)) {
+      await voucherRepo.createQueryBuilder().insert().into(Voucher).values(chunk).orIgnore().execute();
     }
     for (const chunk of chunkArray(spinsToInsert, 50)) {
       await spinRepo.createQueryBuilder().insert().into(SpinHistory).values(chunk).orIgnore().execute();

@@ -1,7 +1,9 @@
-import { Controller, All, Get, Param, Req, Res, Next, HttpStatus } from '@nestjs/common';
+import { Controller, All, Get, Logger, Param, Req, Res, Next, HttpStatus } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { LockedUsersService } from './locked-users.service';
 import { JwtService } from '@nestjs/jwt';
 import axios from 'axios';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -26,7 +28,10 @@ const SERVICE_MAP: Record<string, string> = {
   'spin-wheel': process.env.DISCOUNT_SERVICE_URL || 'http://localhost:3007',
 };
 
-function isPublicEndpoint(method: string, pathUrl: string): boolean {
+/** Chờ service con tối đa 60 giây (dài hơn Saga đặt hàng) rồi trả lỗi thay vì treo kết nối */
+const PROXY_TIMEOUT_MS = 60_000;
+
+export function isPublicEndpoint(method: string, pathUrl: string): boolean {
   const normPath = '/' + pathUrl.replace(/^\/?(api\/v1\/)?/, '');
   const m = method.toUpperCase();
 
@@ -55,6 +60,7 @@ function isPublicEndpoint(method: string, pathUrl: string): boolean {
       normPath === '/discounts/vouchers' ||
       normPath.startsWith('/flash-sales') ||
       normPath.startsWith('/today-deals') ||
+      normPath === '/discounts/today-deals' ||
       normPath.startsWith('/combos') ||
       normPath.startsWith('/spin-wheel')
     ) {
@@ -115,9 +121,44 @@ function isPublicEndpoint(method: string, pathUrl: string): boolean {
   return false;
 }
 
+/** Endpoint chỉ dành cho service gọi nhau; service con vẫn tự kiểm tra x-internal-secret, đây là lớp chặn thứ hai */
+const INTERNAL_ONLY_PATHS = [
+  'vouchers/claim',
+  'vouchers/release',
+  'flash-sales/claim',
+  'flash-sales/release',
+  'combos/claim',
+  'combos/record-purchase',
+  'combos/rollback-purchase',
+  'inventory/reserve-stock',
+  'inventory/confirm-deduct',
+  'inventory/release-stock',
+  'inventory/return-stock',
+  'inventory/open-reservations',
+  'payments/refund-required',
+  'auth/locked-user-ids',
+];
+
+/** So khớp không phân biệt hoa thường, bỏ gạch chéo thừa và ký tự mã hoá (Express cũng định tuyến như vậy) */
+export function isInternalOnlyPath(path: string): boolean {
+  let normalized = path;
+  try {
+    normalized = decodeURIComponent(path);
+  } catch {
+    // đường dẫn mã hoá sai: so khớp trên chuỗi gốc
+  }
+  normalized = normalized.toLowerCase().replace(/\/{2,}/g, '/');
+  return INTERNAL_ONLY_PATHS.some((p) => normalized.includes(p));
+}
+
 @Controller()
 export class ProxyController {
-  constructor(private readonly jwtService: JwtService) {}
+  private readonly logger = new Logger('Gateway');
+
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly lockedUsers: LockedUsersService,
+  ) {}
 
   @All('health')
   getHealth() {
@@ -256,18 +297,8 @@ export class ProxyController {
       });
     }
 
-    // Chặn tuyệt đối client gọi các endpoint nội bộ của voucher qua Gateway
-    if (
-      cleanPath.includes('vouchers/claim') ||
-      cleanPath.includes('vouchers/release') ||
-      cleanPath.includes('discounts/vouchers/claim') ||
-      cleanPath.includes('discounts/vouchers/release') ||
-      cleanPath.includes('flash-sales/claim') ||
-      cleanPath.includes('combos/claim') ||
-      cleanPath.includes('combos/record-purchase') ||
-      cleanPath.includes('combos/rollback-purchase') ||
-      cleanPath.includes('flash-sales/release')
-    ) {
+    // Chặn tuyệt đối client gọi các endpoint nội bộ (voucher, suất khuyến mãi, tồn kho) qua Gateway
+    if (isInternalOnlyPath(cleanPath)) {
       return res.status(HttpStatus.FORBIDDEN).json({
         statusCode: HttpStatus.FORBIDDEN,
         message: 'Cấm truy cập: Endpoint nội bộ chỉ được phép gọi giữa các microservices',
@@ -287,6 +318,10 @@ export class ProxyController {
     delete headers['x-internal-secret'];
     // Đánh dấu request đi qua Gateway để service con tin các header x-user-* bên dưới
     headers['x-gateway-auth'] = process.env.INTERNAL_SECRET;
+    // Mã theo dõi: trả về cho client và chuyển xuống service để tra cùng một request trong log
+    const requestId = randomUUID();
+    headers['x-request-id'] = requestId;
+    res.setHeader('x-request-id', requestId);
 
     const isPublic = isPublicEndpoint(req.method, req.path);
     const authHeader = req.headers.authorization;
@@ -301,6 +336,10 @@ export class ProxyController {
         // Chỉ chấp nhận token loại access, từ chối refresh token dùng làm bearer auth
         if (payload.type && payload.type !== 'access') {
           throw new Error('Loại token không hợp lệ (không phải access token)');
+        }
+
+        if (this.lockedUsers.isLocked(payload.sub || payload.id)) {
+          throw new Error('Tài khoản đã bị khoá');
         }
 
         // Chuyển tiếp định danh an toàn xuống các downstream microservices
@@ -328,17 +367,30 @@ export class ProxyController {
     // Kiểm tra xem request có phải multipart/form-data không
     const isMultipart = req.headers['content-type']?.includes('multipart/form-data');
 
+    // Express đặt req.body = {} cả khi request không có thân. Nếu chuyển {} kèm content-length: 0 của client,
+    // service đọc phần thừa thành một request hỏng và trả 400 dù đã xử lý xong
+    const hasBody = Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'] !== undefined;
+    if (!isMultipart) {
+      delete headers['content-length']; // axios tự tính lại theo nội dung thực gửi
+      delete headers['transfer-encoding'];
+    }
+
     try {
       const response = await axios({
         method: req.method,
         url: targetUrl,
-        data: isMultipart ? req : (['GET', 'HEAD'].includes(req.method.toUpperCase()) ? undefined : req.body),
+        data: isMultipart ? req : (hasBody && !['GET', 'HEAD'].includes(req.method.toUpperCase()) ? req.body : undefined),
         params: req.query,
         headers,
+        timeout: PROXY_TIMEOUT_MS,
         maxBodyLength: Infinity,
         maxContentLength: Infinity,
         validateStatus: () => true, // Không throw exception nếu status >= 400
       });
+
+      if (response.status >= 500) {
+        this.logger.error(`[${requestId}] ${req.method} /${cleanPath} -> ${response.status} từ ${targetKey}`);
+      }
 
       const contentType = response.headers['content-type'];
       if (contentType) {
@@ -346,10 +398,11 @@ export class ProxyController {
       }
       return res.status(response.status).send(response.data);
     } catch (error: any) {
+      this.logger.error(`[${requestId}] ${req.method} /${cleanPath}: không gọi được ${targetKey} (${targetBaseUrl}): ${error?.message}`);
       return res.status(HttpStatus.BAD_GATEWAY).json({
         statusCode: HttpStatus.BAD_GATEWAY,
-        message: `API Gateway: Không thể kết nối tới Microservice (${targetKey}) tại ${targetBaseUrl}`,
-        error: error.message,
+        message: 'Dịch vụ tạm thời không phản hồi, vui lòng thử lại sau ít phút',
+        requestId,
       });
     }
   }

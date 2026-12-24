@@ -6,11 +6,48 @@ import { HomeLayout, HOME_BLOCK_KEYS } from '../../../apps/product-service/src/e
 import { HomeSection, HOME_SECTION_TYPES, HomeSectionType } from '../../../apps/product-service/src/entities/home-section.entity';
 import { HomeSectionItem } from '../../../apps/product-service/src/entities/home-section-item.entity';
 import { WishlistItem } from '../../../apps/product-service/src/entities/wishlist.entity';
-import { REALISTIC_CATEGORIES, REALISTIC_PRODUCT_CATALOG } from '../catalog/products.catalog';
+import { REALISTIC_CATEGORIES, REALISTIC_PRODUCT_CATALOG, selectCatalog } from '../catalog/products.catalog';
 import { daysFromNow, MEDIA, seedUuid } from '../config';
 import { chunkArray, createRng, generateDistributedPastDate, pickOne, randInt } from '../generators';
 import { SeedContext } from '../types';
 import { validateProductCatalog } from '../validator';
+
+const BANNER_TEXTS: Record<BannerPlacement, Array<{ title: string; highlight: string; badge: string; description: string }>> = {
+  HOME_HERO: [
+    { title: 'Tiện lợi mỗi ngày', highlight: 'Giao từ chi nhánh gần bạn', badge: 'CSM', description: 'Đồ uống, bữa ăn nhanh và nhu yếu phẩm trong một lần đặt.' },
+    { title: 'Giờ Vàng mỗi ngày', highlight: 'Số suất có hạn', badge: 'GIỜ VÀNG', description: 'Xem các món đang giảm giá hôm nay.' },
+    { title: 'Combo tiết kiệm', highlight: 'Rẻ hơn mua lẻ', badge: 'COMBO', description: 'Chọn sẵn cho bữa sáng, bữa trưa và cữ xế.' },
+  ],
+  PRODUCTS_TOP: [
+    { title: 'Mới lên kệ', highlight: 'Khám phá ngay', badge: 'MỚI', description: 'Sản phẩm vừa có mặt tại các chi nhánh CSM.' },
+    { title: 'Combo cho cả nhóm', highlight: 'Mua chung tiết kiệm', badge: 'COMBO', description: 'Gộp món yêu thích với giá tốt hơn.' },
+  ],
+  CART: [
+    { title: 'Miễn phí giao hàng', highlight: 'Đơn từ 100.000đ', badge: 'FREESHIP', description: 'Thêm vài món nữa để được miễn phí giao hàng.' },
+    { title: 'Đừng quên mã giảm giá', highlight: 'Chọn mã khi thanh toán', badge: 'VOUCHER', description: 'Xem các mã đang áp dụng được cho giỏ hàng.' },
+  ],
+  POPUP: [
+    { title: 'Chào bạn mới', highlight: 'Giảm 20.000đ', badge: 'QUÀ TẶNG', description: 'Nhập mã WELCOME20K cho đơn đầu tiên từ 80.000đ.' },
+    { title: 'Vòng Quay May Mắn', highlight: 'Mỗi ngày một lượt', badge: 'QUÀ TẶNG', description: 'Đăng nhập và quay để nhận voucher.' },
+  ],
+};
+
+const ANNOUNCEMENT_MESSAGES = [
+  'Miễn phí giao hàng cho đơn từ 100.000đ.',
+  'Giờ Vàng đang diễn ra, số suất có hạn.',
+  'Mỗi ngày một lượt quay Vòng Quay May Mắn.',
+  'Combo bữa sáng đã có tại các chi nhánh.',
+  'Đơn chưa thanh toán sẽ tự huỷ sau 15 phút.',
+];
+
+const HOME_SECTION_TITLES: Record<HomeSectionType, string> = {
+  FLASH_SALE: 'Giờ Vàng hôm nay',
+  CSM_PICKS: 'CSM gợi ý cho bạn',
+  NEW_ARRIVALS: 'Mới lên kệ',
+};
+
+/** Mặc định giữ nguyên sản phẩm đã có trong DB; thêm --sync-catalog để ghi đè theo catalog */
+const SYNC_CATALOG = process.argv.includes('--sync-catalog');
 
 export async function seedProductModule(ctx: SeedContext): Promise<void> {
   const { profile, rng } = ctx;
@@ -67,8 +104,9 @@ export async function seedProductModule(ctx: SeedContext): Promise<void> {
 
     let prodCreated = 0;
     let prodSkipped = 0;
+    const selected = selectCatalog(profile.productCount);
 
-    for (const spec of REALISTIC_PRODUCT_CATALOG) {
+    for (const spec of selected) {
       const cat = ctx.categoriesByName.get(spec.categoryName)!;
       const createdAt = generateDistributedPastDate(prodRng);
       const existing = existingBySku.get(spec.sku);
@@ -92,13 +130,7 @@ export async function seedProductModule(ctx: SeedContext): Promise<void> {
         );
         prodCreated++;
       } else {
-        // Đồng bộ lại thông tin chuẩn (tên, giá, ảnh, danh mục, chi tiết) cho đúng catalog đã xác minh
-        const needsSync =
-          existing.name !== spec.name ||
-          Number(existing.base_price) !== spec.base_price ||
-          (existing.image_url || null) !== (spec.image_url || null) ||
-          existing.category?.id !== cat.id;
-        if (needsSync) {
+        if (SYNC_CATALOG) {
           existing.name = spec.name;
           existing.description = spec.description as any;
           existing.base_price = spec.base_price;
@@ -115,14 +147,16 @@ export async function seedProductModule(ctx: SeedContext): Promise<void> {
     }
 
     const allProds = await prodRepo.find({ relations: ['category'] });
+    const selectedSkus = new Set(selected.map((p) => p.sku));
     for (const p of allProds) {
+      if (!selectedSkus.has(p.sku)) continue; // không tạo tồn kho, đơn hàng demo cho sản phẩm cửa hàng tự thêm
       ctx.productsBySku.set(p.sku, p);
       if (p.is_active) ctx.activeProducts.push(p);
     }
 
-    const verifiedCount = REALISTIC_PRODUCT_CATALOG.filter((p) => p.confidence === 'Verified').length;
-    const estimatedCount = REALISTIC_PRODUCT_CATALOG.filter((p) => p.confidence === 'Estimated').length;
-    const assumedCount = REALISTIC_PRODUCT_CATALOG.filter((p) => p.confidence === 'Assumed').length;
+    const verifiedCount = selected.filter((p) => p.confidence === 'Verified').length;
+    const estimatedCount = selected.filter((p) => p.confidence === 'Estimated').length;
+    const assumedCount = selected.filter((p) => p.confidence === 'Assumed').length;
 
     ctx.reports.push({
       database: 'csm_product',
@@ -130,7 +164,7 @@ export async function seedProductModule(ctx: SeedContext): Promise<void> {
       created: prodCreated,
       skipped: prodSkipped,
       total: allProds.length,
-      notes: `Catalog thực tế ${REALISTIC_PRODUCT_CATALOG.length} SP (${verifiedCount} Verified, ${estimatedCount} Estimated, ${assumedCount} Assumed)`,
+      notes: `Catalog ${selected.length} SP (${verifiedCount} Verified, ${estimatedCount} Estimated, ${assumedCount} Assumed)`,
     });
 
     // 3. Banners (đủ 4 placement, active/inactive, global & branch)
@@ -141,22 +175,17 @@ export async function seedProductModule(ctx: SeedContext): Promise<void> {
       const id = seedUuid(`banner:v2:${i}`);
       if (existingBannerIds.has(id)) continue;
       const placement: BannerPlacement = BANNER_PLACEMENTS[i % BANNER_PLACEMENTS.length];
+      const texts = BANNER_TEXTS[placement];
+      const text = texts[Math.floor(i / BANNER_PLACEMENTS.length) % texts.length];
       const isInactive = i % 5 === 4;
       const branchId = i % 3 === 2 ? `br-0${(i % profile.branchesActive) + 1}` : null;
       bannersToInsert.push({
         id,
         placement,
-        title:
-          placement === 'HOME_HERO'
-            ? `Ưu Đãi Tiện Lợi CSM Đợt ${i + 1}`
-            : placement === 'PRODUCTS_TOP'
-              ? `Khám Phá Danh Mục Nổi Bật #${i + 1}`
-              : placement === 'CART'
-                ? `Freeship Đơn Từ 100.000đ (#${i + 1})`
-                : `Quà Chào Bạn Mới Tại CSM (#${i + 1})`,
-        highlight: i % 4 === 0 ? null : `Giảm Đến ${15 + (i % 4) * 10}%`,
-        badge: i % 3 === 0 ? null : placement === 'POPUP' ? 'QUÀ TẶNG' : 'HOT DEAL',
-        description: i % 5 === 0 ? null : 'Đặt giao nhanh trong 30 phút từ chi nhánh CSM gần nhất.',
+        title: text.title,
+        highlight: i % 4 === 0 ? null : text.highlight,
+        badge: i % 3 === 0 ? null : text.badge,
+        description: i % 5 === 0 ? null : text.description,
         image_url: bannerPool[i % bannerPool.length],
         link_url:
           i % 4 === 3
@@ -202,7 +231,7 @@ export async function seedProductModule(ctx: SeedContext): Promise<void> {
       const isInactive = i % 5 === 4;
       annsToInsert.push({
         id,
-        message: `Thông báo ưu đãi CSM #${i + 1}: Freeship đơn từ 100.000đ và giảm sốc khung Giờ Vàng mỗi ngày!`,
+        message: ANNOUNCEMENT_MESSAGES[i % ANNOUNCEMENT_MESSAGES.length],
         link_url: i % 3 === 0 ? null : i % 2 === 0 ? '/deals' : '/explore',
         link_text: i % 3 === 0 ? null : 'Khám phá',
         tone,
@@ -282,7 +311,7 @@ export async function seedProductModule(ctx: SeedContext): Promise<void> {
             secRepo.create({
               id: secId,
               type: type as HomeSectionType,
-              title: isInactive ? null : `${type.replace('_', ' ')} ${branchId ? `(${branchId.toUpperCase()})` : 'Toàn Chuỗi'}`,
+              title: isInactive ? null : HOME_SECTION_TITLES[type],
               subtitle: isInactive ? null : 'Tuyển chọn sản phẩm nổi bật hôm nay tại CSM',
               is_active: !isInactive,
               start_at: daysFromNow(-7),

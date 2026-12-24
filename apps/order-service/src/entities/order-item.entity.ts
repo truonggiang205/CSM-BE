@@ -16,7 +16,7 @@ export class OrderItem {
   @Column()
   product_name_snapshot: string; // Denormalization
 
-  @Column({ type: 'decimal', precision: 10, scale: 2 })
+  @Column({ type: 'decimal', precision: 12, scale: 2 })
   price_snapshot: number; // Denormalization
 
   @Column({ type: 'int', default: 1 })
