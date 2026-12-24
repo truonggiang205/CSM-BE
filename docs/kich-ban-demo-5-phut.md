@@ -138,7 +138,7 @@ sequenceDiagram
   2. Xem danh sách đơn hàng quản trị:
 * **Chỉ cho thầy thấy:** 
   * Cột chi nhánh: **100% các đơn hiển thị đều có mã `br-01`**. Hoàn toàn không nhìn thấy bất kỳ đơn hàng nào của chi nhánh `br-02` (Q7).
-  * Thử chuyển 1 đơn COD từ `CONFIRMED` sang `PAID` (đã thu tiền), rồi chụp ảnh đóng gói để bắt đầu giao.
+  * Thử giao 1 đơn COD: chụp ảnh đóng gói để bắt đầu giao (`DELIVERING`), giao xong thu tiền rồi chụp ảnh và xác nhận đã giao (`SHIPPED`).
 * **Lời nói với thầy:** 
   > *"Tại API Gateway và Order Controller, hệ thống tự động trích xuất `branch_id` từ JWT Claims của Quản lý và ép cứng câu truy vấn `WHERE branch_id = :userBranch`. Client không thể can thiệp URL để xem trộm đơn của chi nhánh khác."*
 
@@ -151,7 +151,7 @@ sequenceDiagram
   1. Chỉ cho thầy thấy bảng tồn kho:
      * Hiển thị **100% tên sản phẩm thật** ("Trà Sữa Trân Châu CSM", "Cà Phê Sữa Đá Sài Gòn", ...), không có mã lỗi hay placeholder thô.
      * Hiển thị rõ: Số lượng tồn kho, Số lượng đang giữ (`reserved`), và Số lượng có thể bán (`available`).
-  2. Bấm nút **"Nhập kho" (Restock)** tại 1 sản phẩm -> Nhập thêm 20 cái -> Bấm Lưu.
+  2. Quản lý chi nhánh chỉ xem được tồn kho. Đăng nhập **Admin** (công ty), bấm **"Nhập kho"** tại 1 sản phẩm -> Nhập thêm 20 cái -> Bấm Lưu.
 * **Kết quả mong đợi:** Tồn kho tăng ngay lập tức và ghi nhận giao dịch nhập kho loại `IN` trong database.
 
 ---

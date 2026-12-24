@@ -1,4 +1,4 @@
-import { Notification } from '../../../apps/notification-service/src/entities/notification.entity';
+import { EmailStatus, Notification } from '../../../apps/notification-service/src/entities/notification.entity';
 import { NewsletterSubscriber } from '../../../apps/notification-service/src/entities/newsletter-subscriber.entity';
 import { OrderStatus } from '../../../apps/order-service/src/entities/order.entity';
 import { seedUuid } from '../config';
@@ -73,6 +73,8 @@ export async function seedNotificationModule(ctx: SeedContext): Promise<void> {
       const meta = mapOrderStatusToNotif(ord.status, ord.id);
       const isRead = i % 5 < 3; // ~60% đã đọc, ~40% chưa đọc
       const createdAt = ord.created_at || generateDistributedPastDate(rng);
+      // Lịch sử gửi email mẫu. Không tạo PENDING để notification-service không gửi email cho đơn mẫu
+      const emailFailed = i % 8 === 7;
       notifsToInsert.push({
         id,
         event_id: seedUuid(`outbox:${ord.id}`),
@@ -84,6 +86,11 @@ export async function seedNotificationModule(ctx: SeedContext): Promise<void> {
         link: `/orders/${ord.id}`,
         is_read: isRead,
         read_at: isRead ? new Date(createdAt.getTime() + 1800_000) : null,
+        email_status: emailFailed ? EmailStatus.FAILED : EmailStatus.SENT,
+        email_attempts: emailFailed ? 6 : 1,
+        email_next_at: new Date(createdAt.getTime() + 60_000),
+        email_sent_at: emailFailed ? null : new Date(createdAt.getTime() + 2_000),
+        email_error: emailFailed ? 'Máy chủ email không phản hồi' : null,
         created_at: createdAt,
       });
     }

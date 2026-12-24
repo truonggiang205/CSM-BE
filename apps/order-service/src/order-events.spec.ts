@@ -176,7 +176,7 @@ describe('Order events - Transactional Outbox + relay RabbitMQ', () => {
 
 describe('OrderController dùng outbox khi đổi trạng thái', () => {
   it('đổi trạng thái thì ghi có điều kiện theo trạng thái cũ', async () => {
-    const order = makeOrder({ status: OrderStatus.CONFIRMED });
+    const order = makeOrder({ status: OrderStatus.CONFIRMED, payment_method: 'MOMO' });
     const orderRepository = {
       findOne: jest.fn().mockResolvedValue({ ...order }),
       save: jest.fn(),

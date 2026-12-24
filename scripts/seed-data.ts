@@ -1143,7 +1143,7 @@ async function runSeed() {
         branchId: 'br-02',
         paymentMethod: 'COD',
         items: [{ productId: getProdId('SKU-PER-004'), quantity: 1 }, { productId: getProdId('SKU-DRK-002'), quantity: 1 }],
-        targetStatus: 'PAID',
+        targetStatus: 'DELIVERING',
         daysAgo: 1,
       },
     ];
@@ -1192,31 +1192,13 @@ async function runSeed() {
               orderId,
               token,
             });
-          } else {
-            // Chuyển PENDING -> CONFIRMED -> PAID (cho đơn COD nếu quản lý thu tiền)
-            await axios.patch(
-              `${GATEWAY_URL}/orders/${orderId}/status`,
-              { status: 'CONFIRMED' },
-              { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
-            );
-            await axios.patch(
-              `${GATEWAY_URL}/orders/${orderId}/status`,
-              { status: 'PAID' },
-              { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
-            );
           }
-        } else if (scen.targetStatus === 'SHIPPED') {
-          // Ghi nhận thanh toán trước rồi mới giao: đơn online trả qua cổng mô phỏng, đơn COD quản lý thu tiền
+        } else if (scen.targetStatus === 'SHIPPED' || scen.targetStatus === 'DELIVERING') {
+          // Đơn online trả qua cổng mô phỏng rồi mới giao, đơn COD giao trước và thu tiền lúc giao xong
           if (scen.paymentMethod === 'MOMO' && paymentUrl) {
             const urlObj = new URL(paymentUrl);
             const token = urlObj.searchParams.get('token');
             await axios.post(`${GATEWAY_URL}/payments/simulate-success`, { orderId, token });
-          } else {
-            await axios.patch(
-              `${GATEWAY_URL}/orders/${orderId}/status`,
-              { status: 'PAID' },
-              { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
-            );
           }
           // Shop chụp ảnh đóng gói, bắt đầu giao, chụp ảnh lúc giao xong rồi mới xác nhận đã giao
           const uploadProof = async (stage: 'PACKING' | 'DELIVERY', rgb: [number, number, number]) => {
@@ -1239,12 +1221,14 @@ async function runSeed() {
             { status: 'DELIVERING' },
             { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
           );
-          await uploadProof('DELIVERY', [120, 190, 150]);
-          await axios.patch(
-            `${GATEWAY_URL}/orders/${orderId}/status`,
-            { status: 'SHIPPED' },
-            { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
-          );
+          if (scen.targetStatus === 'SHIPPED') {
+            await uploadProof('DELIVERY', [120, 190, 150]);
+            await axios.patch(
+              `${GATEWAY_URL}/orders/${orderId}/status`,
+              { status: 'SHIPPED' },
+              { headers: { Authorization: `Bearer ${scen.mgrToken}` } },
+            );
+          }
         }
 
         // 3. Phân bổ ngày tạo đơn lùi về quá khứ để dashboard demo trực quan

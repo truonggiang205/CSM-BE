@@ -614,7 +614,7 @@ async function runSuite() {
   );
 
   await testCase(
-    '3.5 BRANCH_MANAGER nhập kho cho chi nhánh khác chi nhánh quản lý (br-02 != br-01) -> Phải 403',
+    '3.5 BRANCH_MANAGER nhập kho cho chính chi nhánh mình (hàng do công ty nhập) -> Phải 403',
     {
       expectedStatus: 403,
       assertFn: (d) => d.statusCode === 403,
@@ -623,7 +623,7 @@ async function runSuite() {
       return await axios.post(
         `${BASE_URL}/inventory/add-stock`,
         {
-          branchId: otherBranchId,
+          branchId,
           productId,
           quantity: 10,
         },
@@ -968,12 +968,12 @@ async function runSuite() {
     }
   );
 
-  // 5.7b State machine: CONFIRMED -> PAID (bởi ADMIN) -> 200 OK
+  // 5.7b Đơn COD thu tiền lúc giao xong, không ghi nhận thu tiền trước
   await testCase(
-    '5.7b State machine: CONFIRMED -> PAID bởi ADMIN -> Thành công 200 OK',
+    '5.7b State machine: đơn COD CONFIRMED -> PAID trước khi giao -> Từ chối 400 Bad Request',
     {
-      expectedStatus: 200,
-      assertFn: (d) => d.status === 'PAID',
+      expectedStatus: 400,
+      assertFn: (d) => d.statusCode === 400,
     },
     async () => {
       return await axios.patch(
@@ -984,7 +984,7 @@ async function runSuite() {
     }
   );
 
-  // 5.7c PAID -> DELIVERING -> SHIPPED, mỗi bước bắt buộc có ảnh minh chứng
+  // 5.7c CONFIRMED -> DELIVERING -> SHIPPED, mỗi bước bắt buộc có ảnh minh chứng
   const setOrder1Status = (status) =>
     axios.patch(
       `${BASE_URL}/orders/${order1Id}/status`,
@@ -1001,19 +1001,19 @@ async function runSuite() {
   };
 
   await testCase(
-    '5.7c1 State machine: PAID -> SHIPPED bỏ qua bước Đang giao -> Từ chối 400 Bad Request',
+    '5.7c1 State machine: CONFIRMED -> SHIPPED bỏ qua bước Đang giao -> Từ chối 400 Bad Request',
     { expectedStatus: 400, assertFn: (d) => d.statusCode === 400 },
     () => setOrder1Status('SHIPPED')
   );
 
   await testCase(
-    '5.7c2 PAID -> DELIVERING khi chưa có ảnh đóng gói -> Từ chối 400 Bad Request',
+    '5.7c2 CONFIRMED -> DELIVERING khi chưa có ảnh đóng gói -> Từ chối 400 Bad Request',
     { expectedStatus: 400, assertFn: (d) => d.statusCode === 400 },
     () => setOrder1Status('DELIVERING')
   );
 
   await testCase(
-    '5.7c3 Có ảnh đóng gói: PAID -> DELIVERING -> Thành công 200 OK',
+    '5.7c3 Có ảnh đóng gói: CONFIRMED -> DELIVERING -> Thành công 200 OK',
     { expectedStatus: 200, assertFn: (d) => d.status === 'DELIVERING' },
     async () => {
       await uploadOrder1Proof('PACKING');
@@ -1022,8 +1022,8 @@ async function runSuite() {
   );
 
   await testCase(
-    '5.7c4 Có ảnh giao hàng: DELIVERING -> SHIPPED -> Thành công 200 OK',
-    { expectedStatus: 200, assertFn: (d) => d.status === 'SHIPPED' },
+    '5.7c4 Có ảnh giao hàng: DELIVERING -> SHIPPED, ghi nhận đã thu tiền COD -> Thành công 200 OK',
+    { expectedStatus: 200, assertFn: (d) => d.status === 'SHIPPED' && Boolean(d.paid_at) },
     async () => {
       await uploadOrder1Proof('DELIVERY');
       return await setOrder1Status('SHIPPED');
@@ -1266,12 +1266,12 @@ async function runSuite() {
     }
   );
 
-  // 5.15b State machine: ADMIN cập nhật status đơn CONFIRMED -> PAID -> OK 200
+  // 5.15b State machine: đơn COD không ghi nhận thu tiền trước khi giao
   await testCase(
-    '5.15b State machine: ADMIN cập nhật status đơn CONFIRMED -> PAID -> Thành công 200 OK',
+    '5.15b State machine: ADMIN chuyển đơn COD CONFIRMED -> PAID -> Từ chối 400 Bad Request',
     {
-      expectedStatus: 200,
-      assertFn: (d) => d.status === 'PAID',
+      expectedStatus: 400,
+      assertFn: (d) => d.statusCode === 400,
     },
     async () => {
       return await axios.patch(

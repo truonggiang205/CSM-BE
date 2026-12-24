@@ -637,6 +637,13 @@ export class AuthService {
     return users.map((u) => u.id);
   }
 
+  /** Thông tin liên hệ tối thiểu của một tài khoản (chỉ dùng cho gọi nội bộ) */
+  async getUserContact(userId: string) {
+    const user = await this.userRepository.findOne({ where: { id: userId }, select: ['id', 'email', 'full_name'] });
+    if (!user) throw new NotFoundException('Không tìm thấy tài khoản');
+    return { id: user.id, email: user.email, fullName: user.full_name ?? null };
+  }
+
   /** Khoá hoặc mở khoá tài khoản người dùng — chỉ dành cho ADMIN */
   async setUserLockStatus(
     requesterId: string,

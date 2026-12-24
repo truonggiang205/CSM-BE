@@ -67,6 +67,26 @@ describe('Notification Service - nội dung thông báo từ sự kiện đơn h
     expect(unpaid?.message).not.toContain('hoàn tiền');
   });
 
+  it.each([
+    ['COD chưa thu tiền', { paymentMethod: 'COD', paidAt: null }, false],
+    ['COD đã thu tiền theo luồng cũ', { paymentMethod: 'COD', paidAt: '2026-12-20T03:00:00.000Z' }, true],
+    ['MOMO', { paymentMethod: 'MOMO' }, true],
+  ])('huỷ đơn đang giao, %s -> nhắc hoàn tiền: đúng theo việc đã có tiền hay chưa', (_label, extra, refund) => {
+    const n = buildOrderNotification(EVENT_TYPES.ORDER_STATUS_CHANGED, {
+      ...basePayload,
+      ...extra,
+      status: 'CANCELLED',
+      oldStatus: 'DELIVERING',
+    });
+    expect(n?.message.includes('hoàn tiền')).toBe(refund);
+  });
+
+  it('đơn COD bắt đầu giao thì nhắc khách chuẩn bị tiền, đơn online thì không', () => {
+    const base = { ...basePayload, status: 'DELIVERING' };
+    expect(buildOrderNotification(EVENT_TYPES.ORDER_STATUS_CHANGED, { ...base, paymentMethod: 'COD' })?.message).toContain('khi nhận hàng');
+    expect(buildOrderNotification(EVENT_TYPES.ORDER_STATUS_CHANGED, { ...base, paymentMethod: 'MOMO' })?.message).not.toContain('khi nhận hàng');
+  });
+
   it('bỏ qua sự kiện lạ hoặc trạng thái không cần báo', () => {
     expect(buildOrderNotification('order.unknown', basePayload)).toBeNull();
     expect(buildOrderNotification(EVENT_TYPES.ORDER_STATUS_CHANGED, { ...basePayload, status: 'PENDING' })).toBeNull();

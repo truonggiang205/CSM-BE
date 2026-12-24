@@ -5,12 +5,20 @@ import {
   NotFoundException,
   ConflictException,
   Logger,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, IsNull, LessThanOrEqual, MoreThanOrEqual, DataSource } from 'typeorm';
 import axios from 'axios';
 import { randomBytes, randomInt } from 'crypto';
-import { Voucher, DiscountType } from './entities/voucher.entity';
+import { Voucher, DiscountType, VoucherScope } from './entities/voucher.entity';
+import {
+  VoucherOrderItem,
+  assertHasEligibleItems,
+  assertWithinDailyWindow,
+  getEligibleAmount,
+  hasUsableDailyWindow,
+} from './voucher-conditions';
 import { VoucherUsage, UsageStatus } from './entities/voucher-usage.entity';
 import { CreateVoucherDto } from './dto/create-voucher.dto';
 import { UpdateVoucherDto } from './dto/update-voucher.dto';
@@ -415,6 +423,7 @@ export class DiscountService implements OnModuleInit {
     orderValue: number,
     userId?: string,
     shippingFee: number = 0,
+    items: VoucherOrderItem[] = [],
   ) {
     const normalizedCode = code.trim().toUpperCase();
     const voucher = await this.voucherRepo.findOne({ where: { code: normalizedCode } });
@@ -438,6 +447,8 @@ export class DiscountService implements OnModuleInit {
       throw new BadRequestException(`Mã giảm giá '${normalizedCode}' đã hết hạn.`);
     }
 
+    assertWithinDailyWindow(voucher, now);
+
     if (voucher.used_count >= voucher.usage_limit) {
       throw new BadRequestException(`Mã giảm giá '${normalizedCode}' đã hết lượt sử dụng.`);
     }
@@ -447,6 +458,9 @@ export class DiscountService implements OnModuleInit {
         `Đơn hàng chưa đạt giá trị tối thiểu ${Number(voucher.min_order_value).toLocaleString('vi-VN')}đ để sử dụng mã này.`,
       );
     }
+
+    const eligibleAmount = getEligibleAmount(voucher, orderValue, await this.withCategories(voucher, items));
+    assertHasEligibleItems(voucher, eligibleAmount);
 
     if (userId) {
       const userUsageCount = await this.usageRepo.count({
@@ -470,13 +484,14 @@ export class DiscountService implements OnModuleInit {
     } else if (voucher.discount_type === DiscountType.FIXED_AMOUNT) {
       discountAmount = Number(voucher.discount_value);
     } else if (voucher.discount_type === DiscountType.PERCENTAGE) {
-      discountAmount = (orderValue * Number(voucher.discount_value)) / 100;
+      discountAmount = (eligibleAmount * Number(voucher.discount_value)) / 100;
       if (voucher.max_discount_amount) {
         discountAmount = Math.min(discountAmount, Number(voucher.max_discount_amount));
       }
     }
 
-    discountAmount = Math.min(discountAmount, orderValue + (voucher.is_freeship ? Number(shippingFee) : 0));
+    // Giảm tiền hàng không vượt quá phần tiền của các món được áp dụng; freeship đã giới hạn theo phí ship ở trên
+    if (!voucher.is_freeship) discountAmount = Math.min(discountAmount, eligibleAmount);
     const finalAmount = Math.max(0, orderValue - (voucher.is_freeship ? 0 : discountAmount));
 
     return {
@@ -493,8 +508,30 @@ export class DiscountService implements OnModuleInit {
         discount_type: voucher.discount_type,
         discount_value: Number(voucher.discount_value),
         is_freeship: voucher.is_freeship,
+        scope: voucher.scope || VoucherScope.ALL,
+        scope_targets: voucher.scope_targets || null,
+        daily_start_time: voucher.daily_start_time || null,
+        daily_end_time: voucher.daily_end_time || null,
       },
     };
+  }
+
+  /** Voucher theo nhóm: bổ sung nhóm sản phẩm cho các món mà bên gọi chưa gửi kèm */
+  private async withCategories(voucher: Voucher, items: VoucherOrderItem[]): Promise<VoucherOrderItem[]> {
+    if (voucher.scope !== VoucherScope.CATEGORY) return items;
+    const baseUrl = process.env.PRODUCT_SERVICE_URL || 'http://localhost:3002';
+    return Promise.all(
+      items.map(async (item) => {
+        if (item.categoryId !== undefined) return item;
+        try {
+          const res = await axios.get(`${baseUrl}/products/${encodeURIComponent(item.productId)}`, { timeout: 3000 });
+          return { ...item, categoryId: res.data?.category?.id ?? null };
+        } catch (err: any) {
+          if (err?.response?.status === 404) return { ...item, categoryId: null };
+          throw new ServiceUnavailableException('Chưa kiểm tra được nhóm sản phẩm trong giỏ, vui lòng thử lại.');
+        }
+      }),
+    );
   }
 
   // Tăng lượt sử dụng khi chốt đơn thành công và ghi nhật ký người dùng (Giao dịch an toàn & Chống Race Condition)
@@ -533,6 +570,7 @@ export class DiscountService implements OnModuleInit {
       if (now < new Date(voucher.start_date) || now > new Date(voucher.end_date)) {
         throw new BadRequestException('Voucher đã hết hạn hoặc chưa đến ngày áp dụng');
       }
+      assertWithinDailyWindow(voucher, now);
 
       // 3. Kiểm tra tổng lượt dùng toàn hệ thống
       if (voucher.usage_limit && voucher.used_count >= voucher.usage_limit) {
@@ -689,6 +727,41 @@ export class DiscountService implements OnModuleInit {
     }
   }
 
+  /**
+   * Chuẩn hoá và kiểm tra phạm vi sản phẩm, khung giờ trong ngày:
+   * - Theo sản phẩm / nhóm sản phẩm thì phải chọn ít nhất một mục; toàn đơn thì bỏ danh sách
+   * - Khung giờ phải có đủ hai đầu, khác nhau, và rơi vào thời hạn hiệu lực ít nhất một lần
+   */
+  private normalizeVoucherConditions(
+    v: Pick<Voucher, 'scope' | 'scope_targets' | 'daily_start_time' | 'daily_end_time'>,
+    startDate: Date,
+    endDate: Date,
+  ) {
+    const scope = v.scope || VoucherScope.ALL;
+    const targets = [...new Map((v.scope_targets || []).map((t) => [t.id, { id: t.id, name: t.name }])).values()];
+    if (scope !== VoucherScope.ALL && targets.length === 0) {
+      throw new BadRequestException(
+        scope === VoucherScope.PRODUCT
+          ? 'Vui lòng chọn ít nhất 1 sản phẩm áp dụng voucher.'
+          : 'Vui lòng chọn ít nhất 1 nhóm sản phẩm áp dụng voucher.',
+      );
+    }
+
+    const window = { daily_start_time: v.daily_start_time || null, daily_end_time: v.daily_end_time || null };
+    if (Boolean(window.daily_start_time) !== Boolean(window.daily_end_time)) {
+      throw new BadRequestException('Khung giờ trong ngày phải có cả giờ bắt đầu và giờ kết thúc.');
+    }
+    if (window.daily_start_time && window.daily_start_time === window.daily_end_time) {
+      throw new BadRequestException('Giờ kết thúc trong ngày phải khác giờ bắt đầu.');
+    }
+    if (!hasUsableDailyWindow(window, startDate, endDate)) {
+      throw new BadRequestException(
+        `Khung giờ ${window.daily_start_time} – ${window.daily_end_time} không nằm trong thời hạn hiệu lực của voucher.`,
+      );
+    }
+    return { scope, scope_targets: scope === VoucherScope.ALL ? null : targets, ...window };
+  }
+
   async createVoucher(dto: CreateVoucherDto) {
     const code = dto.code.trim().toUpperCase();
     const existing = await this.voucherRepo.findOne({ where: { code } });
@@ -710,6 +783,7 @@ export class DiscountService implements OnModuleInit {
 
     const voucher = this.voucherRepo.create({
       ...dto,
+      ...this.normalizeVoucherConditions(dto, startDate, endDate),
       code,
       max_usage_per_user: dto.max_usage_per_user || 1,
       start_date: startDate,
@@ -804,6 +878,10 @@ export class DiscountService implements OnModuleInit {
       throw new BadRequestException(`Tổng lượt dùng không được nhỏ hơn số lượt đã dùng (${used}).`);
     }
 
+    Object.assign(
+      merged,
+      this.normalizeVoucherConditions(merged, new Date(merged.start_date), new Date(merged.end_date)),
+    );
     return this.voucherRepo.save(merged);
   }
 

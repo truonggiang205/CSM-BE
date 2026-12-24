@@ -590,7 +590,7 @@ export function setupSwagger(app: INestApplication): void {
     '/api/v1/inventory/add-stock': {
       post: {
         tags: ['4. Inventory'],
-        summary: 'Nhập hàng vào kho chi nhánh (ADMIN / BRANCH_MANAGER)',
+        summary: 'Công ty nhập hàng vào kho chi nhánh (chỉ ADMIN)',
         security: [{ BearerAuth: [] }],
         requestBody: {
           required: true,
@@ -769,6 +769,79 @@ export function setupSwagger(app: INestApplication): void {
       },
     },
 
+    '/api/v1/orders/cash/summary': {
+      get: {
+        tags: ['5. Orders'],
+        summary: 'Tiền theo chi nhánh: đã về công ty và COD còn giữ (ADMIN / BRANCH_MANAGER chi nhánh mình)',
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'branchId', in: 'query', schema: { type: 'string' } },
+        ],
+        responses: {
+          200: { description: 'Số liệu từng chi nhánh' },
+          403: { description: 'Không đủ quyền hạn' },
+        },
+      },
+    },
+
+    '/api/v1/orders/cash/holding': {
+      get: {
+        tags: ['5. Orders'],
+        summary: 'Đơn COD đã giao nhưng chi nhánh chưa nộp tiền',
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'branchId', in: 'query', schema: { type: 'string' } },
+        ],
+        responses: {
+          200: { description: 'Danh sách đơn và tổng số đơn' },
+          403: { description: 'Không đủ quyền hạn' },
+        },
+      },
+    },
+
+    '/api/v1/orders/cash/remittances': {
+      get: {
+        tags: ['5. Orders'],
+        summary: 'Lịch sử phiếu nộp tiền về công ty',
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'branchId', in: 'query', schema: { type: 'string' } },
+          { name: 'page', in: 'query', schema: { type: 'integer', default: 1 } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', default: 10, maximum: 100 } },
+        ],
+        responses: {
+          200: { description: 'Danh sách phiếu có phân trang' },
+          403: { description: 'Không đủ quyền hạn' },
+        },
+      },
+      post: {
+        tags: ['5. Orders'],
+        summary: 'Xác nhận công ty đã nhận tiền COD của chi nhánh (chỉ ADMIN)',
+        security: [{ BearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['branchId', 'orderIds'],
+                properties: {
+                  branchId: { type: 'string', example: 'br-01' },
+                  orderIds: { type: 'array', items: { type: 'string' }, maxItems: 500 },
+                  note: { type: 'string', maxLength: 500 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: { description: 'Đã tạo phiếu nộp tiền' },
+          403: { description: 'Không đủ quyền hạn' },
+          409: { description: 'Có đơn đã nộp tiền hoặc không hợp lệ' },
+        },
+      },
+    },
+
     '/api/v1/orders/my': {
       get: {
         tags: ['5. Orders'],
@@ -808,7 +881,7 @@ export function setupSwagger(app: INestApplication): void {
       patch: {
         tags: ['5. Orders'],
         summary: 'Cập nhật trạng thái đơn hàng (State Machine & Saga)',
-        description: 'Tuân thủ nghiêm ngặt State Machine:\n- PENDING -> CONFIRMED hoặc CANCELLED\n- CONFIRMED -> PAID hoặc SHIPPED hoặc CANCELLED\n- PAID -> SHIPPED hoặc CANCELLED\n- SHIPPED & CANCELLED: Trạng thái kết thúc (Terminal).\n\nKhi xác nhận đơn (PENDING -> CONFIRMED/PAID), Saga tự động gọi confirm-deduct kho. Khi huỷ đơn PENDING, Saga tự động gọi release-stock hoàn trả kho.',
+        description: 'Tuân thủ nghiêm ngặt State Machine:\n- PENDING -> CONFIRMED hoặc CANCELLED\n- CONFIRMED (đơn COD) -> DELIVERING hoặc CANCELLED\n- PAID (đơn online) -> DELIVERING hoặc CANCELLED\n- DELIVERING -> SHIPPED hoặc CANCELLED (đơn COD chuyển SHIPPED là xác nhận đã thu tiền)\n- SHIPPED & CANCELLED: Trạng thái kết thúc (Terminal).\n\nKhi xác nhận đơn (PENDING -> CONFIRMED/PAID), Saga tự động gọi confirm-deduct kho. Khi huỷ đơn PENDING, Saga tự động gọi release-stock hoàn trả kho.',
         security: [{ BearerAuth: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string' } },

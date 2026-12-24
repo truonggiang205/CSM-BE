@@ -164,8 +164,8 @@ export class InventoryController {
     });
   }
 
-  // Dành cho Admin hoặc Branch Manager: Nhập thêm tồn kho
-  @Roles('ADMIN', 'BRANCH_MANAGER')
+  // Hàng do công ty (admin) nhập về cho chi nhánh; quản lý và nhân viên chi nhánh chỉ xem
+  @Roles('ADMIN')
   @Post('add-stock')
   async addStock(@Body() body: AddStockDto) {
     const { branchId, productId, quantity, referenceId } = body;

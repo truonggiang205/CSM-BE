@@ -251,6 +251,36 @@ describe('Order Service Saga Rollback Test (Ep loi DB sau khi reserve-stock)', (
     expect(calls.indexOf('/discounts/vouchers/claim')).toBeLessThan(calls.indexOf('/inventory/confirm-deduct'));
   });
 
+  it('Voucher: gửi từng món kèm nhóm sản phẩm và thành tiền để tính voucher theo sản phẩm / nhóm', async () => {
+    const mockReq = { user: { id: 'usr-vch-1', role: 'CUSTOMER' }, headers: {} };
+    const orderDto = {
+      branchId: 'br-01',
+      items: [{ productId: 'prod-001', quantity: 2 }],
+      shippingAddress: '1 Le Loi',
+      paymentMethod: 'COD',
+      voucherCode: 'DOUONG10',
+    };
+    mockedAxios.get.mockImplementation((url: string) => {
+      if (url.includes('/branches/')) return Promise.resolve({ data: { id: 'br-01' } } as any);
+      if (url.includes('/products/'))
+        return Promise.resolve({
+          data: { id: 'prod-001', name: 'Trà Sữa', base_price: 50000, category: { id: 'cat-drink' } },
+        } as any);
+      return Promise.reject(new Error('Unknown GET URL'));
+    });
+    let validateBody: any;
+    mockedAxios.post.mockImplementation((url: string, body: any) => {
+      if (url.includes('/discounts/vouchers/validate')) {
+        validateBody = body;
+        return Promise.reject({ response: { data: { message: 'Mã chỉ áp dụng từ 14:00 đến 16:00' } } });
+      }
+      return Promise.resolve({ data: { success: true } } as any);
+    });
+
+    await expect(orderController.createOrder(mockReq, orderDto as any)).rejects.toThrow('14:00 đến 16:00');
+    expect(validateBody.items).toEqual([{ productId: 'prod-001', categoryId: 'cat-drink', amount: 100000 }]);
+  });
+
   it('Giờ Vàng: chỉ phần được cấp suất tính giá sale, phần vượt giới hạn tính giá gốc; lỗi giữ kho -> trả suất', async () => {
     const mockReq = { user: { id: 'usr-fs-1', role: 'CUSTOMER' }, headers: {} };
     const orderDto = {

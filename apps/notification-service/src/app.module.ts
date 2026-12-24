@@ -5,6 +5,7 @@ import { createEnvValidator } from '@csm/config';
 import { NotificationController } from './notification.controller';
 import { NotificationService } from './notification.service';
 import { OrderEventsConsumer } from './messaging/order-events.consumer';
+import { OrderEmailService } from './email/order-email.service';
 import { Notification } from './entities/notification.entity';
 import { NewsletterSubscriber } from './entities/newsletter-subscriber.entity';
 
@@ -37,6 +38,6 @@ import { NewsletterSubscriber } from './entities/newsletter-subscriber.entity';
     TypeOrmModule.forFeature([Notification, NewsletterSubscriber]),
   ],
   controllers: [NotificationController],
-  providers: [NotificationService, OrderEventsConsumer],
+  providers: [OrderEmailService, NotificationService, OrderEventsConsumer],
 })
 export class AppModule {}

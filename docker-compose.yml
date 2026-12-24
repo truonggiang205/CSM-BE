@@ -286,6 +286,19 @@ services:
       RABBITMQ_PREFETCH: ${RABBITMQ_PREFETCH:-10}
       RABBITMQ_RETRY_DELAY_MS: ${RABBITMQ_RETRY_DELAY_MS:-10000}
       RABBITMQ_MAX_RETRIES: ${RABBITMQ_MAX_RETRIES:-5}
+      # Email cập nhật đơn hàng cho khách, dùng chung SMTP_* với email OTP (bỏ trống = chỉ thông báo trên web)
+      ORDER_EMAIL_ENABLED: ${ORDER_EMAIL_ENABLED:-true}
+      ORDER_EMAIL_SKIP_DOMAINS: ${ORDER_EMAIL_SKIP_DOMAINS:-csm.vn,example.com,example.net,example.org}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      STORE_WEBSITE_URL: ${STORE_WEBSITE_URL:-}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      AUTH_SERVICE_URL: http://auth-service:${AUTH_PORT:-3001}
+      ORDER_SERVICE_URL: http://order-service:${ORDER_PORT:-3004}
     ports:
       - "127.0.0.1:${NOTIFICATION_PORT:-3006}:${NOTIFICATION_PORT:-3006}"
     depends_on:

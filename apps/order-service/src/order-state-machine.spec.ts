@@ -172,8 +172,9 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       );
     });
 
-    it('CONFIRMED -> PAID bởi ADMIN -> Thành công', async () => {
+    it('Đơn online CONFIRMED -> PAID bởi ADMIN -> Thành công', async () => {
       currentOrder.status = OrderStatus.CONFIRMED;
+      currentOrder.payment_method = 'MOMO';
       const mockReq = { user: { id: 'admin-01', role: 'ADMIN' }, headers: {} };
       const updated = await orderController.updateOrderStatus(
         'order-sm-01',
@@ -234,8 +235,9 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       expect(currentOrder.status).toBe(OrderStatus.PAID);
     });
 
-    it('CONFIRMED -> DELIVERING khi chưa thu tiền -> Bị chặn 400', async () => {
+    it('Đơn online CONFIRMED -> DELIVERING khi chưa thanh toán -> Bị chặn 400', async () => {
       currentOrder.status = OrderStatus.CONFIRMED;
+      currentOrder.payment_method = 'MOMO';
       const mockReq = { user: { id: 'admin-01', role: 'ADMIN' }, headers: {} };
       await expect(
         orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.DELIVERING }, mockReq),
@@ -348,17 +350,34 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       expect(updated.status).toBe(OrderStatus.CONFIRMED);
     });
 
-    it('STAFF thu tiền COD CONFIRMED -> PAID -> DELIVERING -> SHIPPED -> Thành công', async () => {
+    it('STAFF ghi nhận thu tiền COD trước khi giao (CONFIRMED -> PAID) -> Bị chặn 400', async () => {
       currentOrder.status = OrderStatus.CONFIRMED;
-      const paid = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.PAID }, staffReq);
-      expect(paid.status).toBe(OrderStatus.PAID);
-      const delivering = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.DELIVERING }, staffReq);
-      expect(delivering.status).toBe(OrderStatus.DELIVERING);
-      const shipped = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.SHIPPED }, staffReq);
-      expect(shipped.status).toBe(OrderStatus.SHIPPED);
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.PAID }, staffReq),
+      ).rejects.toThrow('thu tiền khi giao hàng');
+      expect(currentOrder.status).toBe(OrderStatus.CONFIRMED);
     });
 
-    it('STAFF giao thẳng đơn COD CONFIRMED -> SHIPPED khi chưa thu tiền -> Bị chặn 400', async () => {
+    it('STAFF giao đơn COD CONFIRMED -> DELIVERING -> SHIPPED -> Thành công, thu tiền lúc giao xong', async () => {
+      currentOrder.status = OrderStatus.CONFIRMED;
+      const delivering = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.DELIVERING }, staffReq);
+      expect(delivering.status).toBe(OrderStatus.DELIVERING);
+      expect(delivering.paid_at).toBeFalsy();
+      const shipped = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.SHIPPED }, staffReq);
+      expect(shipped.status).toBe(OrderStatus.SHIPPED);
+      expect(shipped.paid_at).toBeInstanceOf(Date);
+    });
+
+    it('Đơn COD đã thu tiền theo luồng cũ (PAID) vẫn giao tiếp được và giữ nguyên giờ thu tiền', async () => {
+      const paidAt = new Date('2026-12-20T03:00:00Z');
+      currentOrder.status = OrderStatus.PAID;
+      currentOrder.paid_at = paidAt;
+      await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.DELIVERING }, staffReq);
+      const shipped = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.SHIPPED }, staffReq);
+      expect(shipped.paid_at).toEqual(paidAt);
+    });
+
+    it('STAFF giao thẳng đơn COD CONFIRMED -> SHIPPED bỏ qua bước đang giao -> Bị chặn 400', async () => {
       currentOrder.status = OrderStatus.CONFIRMED;
       await expect(
         orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.SHIPPED }, staffReq),

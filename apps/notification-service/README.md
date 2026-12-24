@@ -1,6 +1,6 @@
 # CSM Notification Service 🔔
 
-Nhận **sự kiện đơn hàng qua RabbitMQ**, lưu **thông báo trong ứng dụng** cho khách và danh sách **email đăng ký nhận tin** vào MySQL (`csm_notification`). Khởi động lại không mất dữ liệu.
+Nhận **sự kiện đơn hàng qua RabbitMQ**, lưu **thông báo trong ứng dụng** và gửi **email cập nhật đơn hàng** cho khách, lưu danh sách **email đăng ký nhận tin** vào MySQL (`csm_notification`). Khởi động lại không mất dữ liệu.
 
 ## Luồng sự kiện
 
@@ -21,6 +21,20 @@ order-service ── ghi outbox_events cùng transaction với đơn ──► r
 - **Ack thủ công** sau khi đã ghi MySQL; bản sao sang retry/DLQ chờ broker xác nhận rồi mới ack bản gốc.
 - **Tự kết nối lại** RabbitMQ (backoff mũ). Thiếu `RABBITMQ_URL` thì service vẫn chạy API nhưng không nhận sự kiện.
 
+## Email cập nhật đơn hàng
+
+```
+INSERT notifications (email_status = PENDING) ──► OrderEmailService (chạy ngầm)
+   ├─ GET auth-service  /auth/internal/users/:id/contact   (email, tên khách)
+   ├─ GET order-service /orders/:id, /settings             (sản phẩm, tổng tiền, địa chỉ, hotline)
+   └─ SMTP ──► SENT | thử lại sau 1, 5, 15, 60, 180 phút ──► FAILED | SKIPPED
+```
+
+- Tiêu đề và nội dung lấy nguyên từ thông báo trên web, nên hai kênh luôn khớp nhau.
+- Email chứa đủ thông tin đơn, khách không cần đăng nhập website để theo dõi.
+- `SKIPPED`: tên miền trong `ORDER_EMAIL_SKIP_DOMAINS` (tài khoản demo), tài khoản / đơn đã xoá, hoặc thông báo quá 24 giờ.
+- Chưa có `SMTP_*` thì không xếp hàng email; bật SMTP sau này cũng không gửi bù đơn cũ.
+
 ## API (đi qua API Gateway `/api/v1`)
 
 | Method | Đường dẫn | Quyền | Mô tả |
@@ -35,4 +49,4 @@ order-service ── ghi outbox_events cùng transaction với đơn ──► r
 
 ## Biến môi trường
 
-`NOTIFICATION_DB_URL`, `RABBITMQ_URL`, `RABBITMQ_PREFETCH` (10), `RABBITMQ_RETRY_DELAY_MS` (10000), `RABBITMQ_MAX_RETRIES` (5), `INTERNAL_SECRET`.
+`NOTIFICATION_DB_URL`, `RABBITMQ_URL`, `RABBITMQ_PREFETCH` (10), `RABBITMQ_RETRY_DELAY_MS` (10000), `RABBITMQ_MAX_RETRIES` (5), `INTERNAL_SECRET`, `AUTH_SERVICE_URL`, `ORDER_SERVICE_URL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `STORE_WEBSITE_URL`, `ORDER_EMAIL_ENABLED` (true), `ORDER_EMAIL_SKIP_DOMAINS` (csm.vn,example.com,example.net,example.org).

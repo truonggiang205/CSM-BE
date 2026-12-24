@@ -1,9 +1,20 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn } from 'typeorm';
 
+/** Trạng thái gửi email của thông báo; NULL = thông báo này không gửi email */
+export enum EmailStatus {
+  PENDING = 'PENDING',
+  SENT = 'SENT',
+  /** Lỗi vĩnh viễn hoặc đã thử lại quá số lần */
+  FAILED = 'FAILED',
+  /** Không cần gửi: tài khoản demo, không còn tài khoản, thông báo quá cũ */
+  SKIPPED = 'SKIPPED',
+}
+
 /** Thông báo trong ứng dụng (chuông thông báo) của từng người dùng */
 @Entity('notifications')
 @Index('IDX_notifications_user_created', ['user_id', 'created_at'])
 @Index('IDX_notifications_user_read', ['user_id', 'is_read'])
+@Index('IDX_notifications_email_queue', ['email_status', 'email_next_at'])
 export class Notification {
   @PrimaryColumn({ type: 'varchar', length: 36 })
   id: string;
@@ -40,4 +51,21 @@ export class Notification {
 
   @CreateDateColumn({ type: 'datetime', precision: 3, default: () => 'CURRENT_TIMESTAMP(3)' })
   created_at: Date;
+
+  // --- Gửi email (select: false để API /notifications/my không trả các cột nội bộ này cho khách) ---
+  @Column({ type: 'varchar', length: 10, nullable: true, select: false })
+  email_status?: EmailStatus | null;
+
+  @Column({ type: 'int', default: 0, select: false })
+  email_attempts?: number;
+
+  /** Chỉ gửi khi đã tới thời điểm này (dùng để giãn cách các lần thử lại) */
+  @Column({ type: 'datetime', precision: 3, nullable: true, select: false })
+  email_next_at?: Date | null;
+
+  @Column({ type: 'datetime', precision: 3, nullable: true, select: false })
+  email_sent_at?: Date | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true, select: false })
+  email_error?: string | null;
 }
