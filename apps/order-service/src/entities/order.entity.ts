@@ -17,6 +17,9 @@ export interface AppliedVoucher {
   discountAmount: number;
 }
 
+/** Phần phải trả lại khi huỷ đơn: hàng về kho, tiền, lượt voucher, suất Giờ Vàng, suất combo */
+export type CompensationStep = 'STOCK' | 'REFUND' | 'VOUCHER' | 'FLASH_SALE' | 'COMBO';
+
 @Entity('orders')
 @Index(['user_id'])
 @Index(['branch_id'])
@@ -109,4 +112,8 @@ export class Order {
   /** Phiếu nộp tiền COD về công ty (null = chưa nộp, hoặc đơn online tiền đã vào thẳng công ty) */
   @Column({ type: 'varchar', length: 36, nullable: true })
   remittance_id?: string | null;
+
+  /** Các bước hoàn trả chưa xong của đơn đã huỷ, job làm nốt (rỗng = đã xong, null = đơn không phát sinh) */
+  @Column({ type: 'json', nullable: true, select: false })
+  pending_compensations?: CompensationStep[] | null;
 }

@@ -92,6 +92,12 @@ export class CreateOrderDto {
   @IsString({ each: true })
   @MaxLength(50, { each: true, message: 'Mã giảm giá tối đa 50 ký tự' })
   voucherCodes?: string[];
+
+  /** Tổng tiền khách đang nhìn thấy. Có gửi thì server từ chối (409) khi tổng thật đã khác. */
+  @IsOptional()
+  @IsNumber({}, { message: 'Tổng tiền dự kiến không hợp lệ' })
+  @Min(0, { message: 'Tổng tiền dự kiến không hợp lệ' })
+  expectedTotal?: number;
 }
 
 export class UpdateOrderStatusDto {

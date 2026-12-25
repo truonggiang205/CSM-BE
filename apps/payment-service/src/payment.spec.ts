@@ -68,7 +68,7 @@ describe('PaymentController (Unit Tests)', () => {
         },
       };
       mockedAxios.get.mockResolvedValueOnce({
-        data: { id: 'order-123', user_id: 'usr-owner', total_amount: 50000 },
+        data: { id: 'order-123', user_id: 'usr-owner', total_amount: 50000, payment_method: 'MOMO', status: 'PENDING' },
       });
 
       const res = await controller.createPayment(

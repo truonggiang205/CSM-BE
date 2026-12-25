@@ -7,6 +7,7 @@ import { OutboxEvent, OutboxStatus } from '../../../apps/order-service/src/entit
 import { StoreSetting } from '../../../apps/order-service/src/entities/store-setting.entity';
 import { VoucherUsage, UsageStatus } from '../../../apps/discount-service/src/entities/voucher-usage.entity';
 import { FlashSalePurchase, FlashSalePurchaseStatus } from '../../../apps/discount-service/src/entities/flash-sale-purchase.entity';
+import { ComboPurchase, ComboPurchaseStatus } from '../../../apps/discount-service/src/entities/combo-purchase.entity';
 import { StockTransaction, TransactionType } from '../../../apps/inventory-service/src/entities/stock-transaction.entity';
 import { Payment, PaymentStatus } from '../../../apps/payment-service/src/entities/payment.entity';
 import { Voucher, VoucherScope } from '../../../apps/discount-service/src/entities/voucher.entity';
@@ -72,6 +73,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
   // Chuẩn bị dữ liệu đồng bộ sang csm_discount & csm_inventory sau khi insert orders
   const voucherUsagesDraft: Array<Partial<VoucherUsage>> = [];
   const flashSalePurchasesDraft: Array<Partial<FlashSalePurchase>> = [];
+  const comboPurchasesDraft: Array<Partial<ComboPurchase>> = [];
   const orderStockTxDraft: Array<Partial<StockTransaction>> = [];
   const paymentsDraft: Array<Partial<Payment>> = [];
   /** Phần chênh cần bù để sổ kho khớp tồn: đã xuất (nhập thêm từng ấy), đang giữ chỗ, và tồn bù cho đơn giữ chỗ */
@@ -216,6 +218,14 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
           item_type: 'COMBO',
           combo_id: combo.id,
           combo_items_snapshot: snapshot,
+          created_at: createdAt,
+        });
+        comboPurchasesDraft.push({
+          id: seedUuid(`combo-purchase:${orderId}`),
+          order_id: orderId,
+          combo_id: combo.id,
+          quantity: qty,
+          status: status === OrderStatus.CANCELLED ? ComboPurchaseStatus.RELEASED : ComboPurchaseStatus.RESERVED,
           created_at: createdAt,
         });
       }
@@ -413,6 +423,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         delivering_at: deliveringAt,
         shipped_at: shippedAt,
         cancelled_at: cancelledAt,
+        pending_compensations: status === OrderStatus.CANCELLED ? [] : null,
         packing_proof_urls:
           status === OrderStatus.DELIVERING || status === OrderStatus.SHIPPED
             ? [i % 2 === 0 ? MEDIA.proofs.packing1 : MEDIA.proofs.packing2]
@@ -657,6 +668,10 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
       await fspRepo.createQueryBuilder().insert().into(FlashSalePurchase).values(chunk).orIgnore().execute();
     }
 
+    for (const chunk of chunkArray(comboPurchasesDraft, 100)) {
+      await em.createQueryBuilder().insert().into(ComboPurchase).values(chunk).orIgnore().execute();
+    }
+
     // used_count không được nhỏ hơn số lượt dùng thật trong voucher_usages
     if (voucherUsagesDraft.length > 0) {
       await em.query(
@@ -682,6 +697,14 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
       skipped: 0,
       total: await fspRepo.count(),
       notes: 'Đủ RESERVED và RELEASED khớp 100% với orders',
+    });
+    ctx.reports.push({
+      database: 'csm_discount',
+      table: 'combo_purchases',
+      created: comboPurchasesDraft.length,
+      skipped: 0,
+      total: await em.getRepository(ComboPurchase).count(),
+      notes: 'Khớp các dòng COMBO trong order_items',
     });
   });
 
