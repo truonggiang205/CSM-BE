@@ -118,6 +118,7 @@ async function cleanupAnomalies() {
       await ds.inventory.query(`DELETE FROM stock_transactions WHERE reference_id IN (${oPh})`, badOrderIds);
       await ds.payment.query(`DELETE FROM payments WHERE order_id IN (${oPh})`, badOrderIds);
       await ds.order.query(`DELETE FROM order_reviews WHERE order_id IN (${oPh})`, badOrderIds);
+      await ds.order.query(`DELETE FROM product_reviews WHERE order_id IN (${oPh})`, badOrderIds);
       await ds.order.query(`DELETE FROM outbox_events WHERE aggregate_id IN (${oPh})`, badOrderIds);
       await ds.order.query(`DELETE FROM order_items WHERE order_id IN (${oPh})`, badOrderIds);
       await ds.order.query(`DELETE FROM orders WHERE id IN (${oPh})`, badOrderIds);

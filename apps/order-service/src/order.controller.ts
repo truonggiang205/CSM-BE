@@ -1227,6 +1227,9 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
   async getPublicReviews() {
     if (!this.orderReviewRepository) return [];
     return this.orderReviewRepository.find({
+      where: { is_hidden: false },
+      // Công khai nên không trả mã đơn và mã khách
+      select: ['id', 'customer_name', 'rating', 'comment', 'purchased_item', 'admin_reply', 'created_at'],
       order: { created_at: 'DESC' },
       take: 6,
     });

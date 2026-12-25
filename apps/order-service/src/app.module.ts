@@ -7,6 +7,9 @@ import { ProofFileController } from './proof-file.controller';
 import { Order } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderReview } from './entities/order-review.entity';
+import { ProductReview } from './entities/product-review.entity';
+import { ReviewController } from './reviews/review.controller';
+import { ReviewService } from './reviews/review.service';
 import { JwtModule } from '@nestjs/jwt';
 import { StoreSetting } from './entities/store-setting.entity';
 import { StoreSettingsService } from './settings/store-settings.service';
@@ -33,7 +36,7 @@ import { OrderEventsService } from './messaging/order-events.service';
       useFactory: (configService: ConfigService) => ({
         type: 'mysql',
         url: configService.getOrThrow<string>('ORDER_DB_URL'),
-        entities: [Order, OrderItem, OrderReview, StoreSetting, OutboxEvent, CashRemittance],
+        entities: [Order, OrderItem, OrderReview, ProductReview, StoreSetting, OutboxEvent, CashRemittance],
         synchronize:
           configService.get<string>('NODE_ENV') === 'development' ||
           configService.get<string>('DB_SYNC') === 'true',
@@ -46,7 +49,7 @@ import { OrderEventsService } from './messaging/order-events.service';
 
       inject: [ConfigService],
     }),
-    TypeOrmModule.forFeature([Order, OrderItem, OrderReview, StoreSetting, OutboxEvent, CashRemittance]),
+    TypeOrmModule.forFeature([Order, OrderItem, OrderReview, ProductReview, StoreSetting, OutboxEvent, CashRemittance]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
@@ -55,7 +58,7 @@ import { OrderEventsService } from './messaging/order-events.service';
       inject: [ConfigService],
     }),
   ],
-  controllers: [CashController, OrderController, StoreSettingsController, ProofFileController],
-  providers: [StoreSettingsService, OrderEventsService, CashService],
+  controllers: [CashController, ReviewController, OrderController, StoreSettingsController, ProofFileController],
+  providers: [StoreSettingsService, OrderEventsService, CashService, ReviewService],
 })
 export class AppModule {}

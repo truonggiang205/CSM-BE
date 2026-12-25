@@ -24,6 +24,7 @@ Quản lý và nhân viên luôn bị khoá vào chi nhánh `branch_id` ghi tron
 | Giao diện trang chủ (banner, thông báo, khu sản phẩm) | ✓ | Chi nhánh mình | ✗ | ✗ |
 | Đánh dấu sản phẩm nổi bật | ✓ | ✓ | ✗ | ✗ |
 | Thêm, sửa, ẩn sản phẩm và danh mục | ✓ | ✗ | ✗ | ✗ |
+| Ẩn, hiện và trả lời đánh giá | ✓ | ✗ | ✗ | ✗ |
 | Voucher, Giờ Vàng, Combo | ✓ | ✗ | ✗ | ✗ |
 | Quản lý chi nhánh | ✓ | ✗ | ✗ | ✗ |
 | Danh sách người dùng (`GET /auth/users`) | ✓ | ✓ | ✗ | ✗ |

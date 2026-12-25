@@ -321,6 +321,24 @@ export const REVIEW_COMMENTS_BY_RATING: Record<number, string[]> = {
   ],
 };
 
+/** Nhận xét về riêng một sản phẩm (không nhắc tới giao hàng hay cả đơn) */
+export const PRODUCT_REVIEW_COMMENTS_BY_RATING: Record<number, string[]> = {
+  5: [
+    'Đúng vị mình thích, hạn sử dụng còn xa, sẽ mua lại.',
+    'Chất lượng tốt so với giá, cả nhà mình đều thích.',
+    'Hàng mới, bao bì nguyên vẹn, dùng rất ổn.',
+    'Mua nhiều lần rồi, lần nào chất lượng cũng như nhau.',
+  ],
+  4: [
+    'Dùng ổn, giá hợp lý, chỉ mong có thêm loại lớn hơn.',
+    'Chất lượng tốt, vị hơi khác lần trước một chút nhưng vẫn ngon.',
+    'Đáng tiền, để sẵn ở nhà rất tiện.',
+  ],
+  3: ['Tạm ổn, đúng như mô tả, không có gì nổi bật.', 'Chất lượng bình thường so với giá.'],
+  2: ['Không hợp khẩu vị của mình lắm, chắc sẽ thử loại khác.', 'Ít hơn mình tưởng so với giá.'],
+  1: ['Bao bì bị móp khi mở ra, mình không hài lòng với sản phẩm này.'],
+};
+
 /** Chia mảng thành các lô nhỏ để bulk insert nhanh và tránh vượt giới hạn max_allowed_packet */
 export function chunkArray<T>(arr: T[], size: number): T[][] {
   const chunks: T[][] = [];
