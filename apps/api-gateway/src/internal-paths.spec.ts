@@ -43,3 +43,17 @@ describe('API Gateway với token hết hạn ở đường dẫn công khai', (
     expect(isIdentityAwareEndpoint('/api/v1/products')).toBe(false);
   });
 });
+
+describe('API Gateway cho cổng thanh toán gọi lại không cần JWT', () => {
+  it.each([
+    ['GET', 'payments/vnpay/return'],
+    ['GET', 'payments/momo/return'],
+    ['POST', 'payments/momo/ipn'],
+  ])('%s %s', (method, path) => expect(isPublicEndpoint(method, `/api/v1/${path}`)).toBe(true));
+
+  it('không mở phương thức khác hay sổ giao dịch', () => {
+    expect(isPublicEndpoint('POST', '/api/v1/payments/momo/return')).toBe(false);
+    expect(isPublicEndpoint('GET', '/api/v1/payments/momo/ipn')).toBe(false);
+    expect(isPublicEndpoint('GET', '/api/v1/payments/transactions')).toBe(false);
+  });
+});

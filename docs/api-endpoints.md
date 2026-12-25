@@ -127,16 +127,18 @@ Quyền truy cập được xác định chính xác theo mã nguồn thực t�
 
 ---
 
-## 5. Payment Service (`/api/v1/payments`, Port 3005 - VNPay sandbox, MoMo/ZaloPay mô phỏng)
+## 5. Payment Service (`/api/v1/payments`, Port 3005 - VNPay và MoMo sandbox, ZaloPay mô phỏng)
 
 | Method | Đường dẫn API | Quyền truy cập (RBAC) | Tham số / Body chính | Mã HTTP phản hồi | Mô tả nghiệp vụ & Ghi chú bảo mật |
 | :--- | :--- | :--- | :--- | :---: | :--- |
 | `GET` | `/api/v1/payments/health` | **Public** | Không | `200` | Healthcheck Payment Service |
-| `POST` | `/api/v1/payments/create` | **Chủ đơn hàng**, **ADMIN**, hoặc **Nội bộ** (`x-internal-secret`) | Body: `orderId`, `amount`, `method` (`MOMO`, `ATM`) | `201`, `400`, `401`, `403`, `404` | Tạo URL thanh toán trực tuyến mô phỏng kèm JWT token ký số có thời hạn 10 phút. Bắt buộc kiểm tra quyền sở hữu đơn hàng. Phương thức lấy từ đơn, không theo `method` khách gửi. Từ chối đơn COD và đơn không còn `PENDING` với HTTP 400. |
+| `POST` | `/api/v1/payments/create` | **Chủ đơn hàng**, **ADMIN**, hoặc **Nội bộ** (`x-internal-secret`) | Body: `orderId`, `amount`, `method` (`MOMO`, `ATM`) | `201`, `400`, `401`, `403`, `404` | Tạo URL thanh toán: cổng VNPay (`ATM`) hoặc MoMo (`MOMO`) khi đã cấu hình, còn lại là trang mô phỏng kèm JWT token có thời hạn 10 phút. Bắt buộc kiểm tra quyền sở hữu đơn hàng. Phương thức lấy từ đơn, không theo `method` khách gửi. Từ chối đơn COD và đơn không còn `PENDING` với HTTP 400. |
 | `GET` | `/api/v1/payments/simulate-success/:orderId` | **Public** (Trình duyệt redirect) | Path: `orderId`<br>Query: `token` (JWT) | `200`, `401`, `404` | Trang HTML giao diện mô phỏng cổng thanh toán (MoMo/VNPAY).<br>**Bảo mật:** Phương thức GET **TUYỆT ĐỐI KHÔNG** thay đổi trạng thái đơn hàng hay trừ tồn kho. Escape HTML toàn diện chống XSS. |
 | `POST` | `/api/v1/payments/simulate-confirm` | **Xác thực qua JWT Token** | Body: `orderId`, `token` (hoặc Query `token`) | `200`, `400`, `401`, `404` | **Kích hoạt thanh toán thành công:** Kiểm tra JWT token, chuyển trạng thái đơn `PENDING` -> `CONFIRMED` (trừ kho) -> `PAID`.<br>**Idempotent:** Nếu gọi lặp lại khi đơn đã `PAID` hoặc `CONFIRMED`, trả về kết quả thành công ngay mà không trừ kho lần 2. |
 | `GET` | `/api/v1/payments/vnpay/return` | **Public** (VNPay chuyển trình duyệt về) | Query: tham số VNPay kèm `vnp_SecureHash` | `302` | Kiểm tra chữ ký rồi chuyển về trang đơn hàng với `?payment=success`, `failed` hoặc `refund`. |
 | `GET` | `/api/v1/payments/vnpay/ipn` | **Public** (máy chủ VNPay gọi) | Query: tham số VNPay kèm `vnp_SecureHash` | `200` | Kiểm tra chữ ký, số tiền, ghi sổ giao dịch rồi cập nhật đơn. **Idempotent.** |
+| `GET` | `/api/v1/payments/momo/return` | **Public** (MoMo chuyển trình duyệt về) | Query: kết quả MoMo kèm `signature` | `200` | Kiểm tra chữ ký, số tiền, ghi sổ rồi chuyển về trang đơn hàng với `?payment=success`, `pending`, `failed`, `refund`, `invalid` hoặc `error`, kèm `gateway=momo`. |
+| `POST` | `/api/v1/payments/momo/ipn` | **Public** (máy chủ MoMo gọi) | Body: kết quả MoMo kèm `signature` | `204`, `400`, `404`, `503` | Kiểm tra chữ ký, số tiền, ghi sổ giao dịch rồi cập nhật đơn. **Idempotent.** |
 | `GET` | `/api/v1/payments/transactions` | **ADMIN**, **BRANCH_MANAGER**, **STAFF** | Query: `orderId`, `status` | `200`, `401`, `403` | Sổ giao dịch thanh toán; quản lý và nhân viên chỉ thấy chi nhánh mình. |
 | `GET` | `/api/v1/payments/my/:orderId/refund` | **Chủ đơn hàng** | Path: `orderId` | `200`, `401`, `404` | Khách xem tiền của đơn đã huỷ đang chờ hoàn hay đã hoàn: `{ status, amount, refundedAt }`. |
 | `POST` | `/api/v1/payments/transactions/:id/refunded` | **ADMIN**, **BRANCH_MANAGER** | Path: `id` | `200`, `401`, `403`, `404`, `409` | Xác nhận đã hoàn tiền cho giao dịch `REFUND_REQUIRED`. |

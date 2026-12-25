@@ -14,6 +14,15 @@ import {
   parseOrderIdFromTxnRef,
   verifyVnpayParams,
 } from './vnpay';
+import {
+  MOMO_MAX_AMOUNT,
+  MOMO_MIN_AMOUNT,
+  MomoConfig,
+  createMomoPayment,
+  getMomoConfig,
+  getMomoOutcome,
+  verifyMomoResult,
+} from './momo';
 
 const getOrderServiceUrl = () => process.env.ORDER_SERVICE_URL || 'http://localhost:3004';
 const getInternalSecret = () => requireEnv('INTERNAL_SECRET');
@@ -27,6 +36,8 @@ const getPaymentTimeoutMinutes = () => {
 };
 /** Phương thức đi qua cổng VNPay thật khi đã cấu hình; không được trả bằng trang mô phỏng */
 const isVnpayMethod = (method: unknown) => ['ATM', 'VNPAY'].includes(String(method || '').toUpperCase());
+/** Phương thức đi qua cổng MoMo thật khi đã cấu hình */
+const isMomoMethod = (method: unknown) => String(method || '').toUpperCase() === 'MOMO';
 const PAID_STATUSES = ['PAID', 'DELIVERING', 'SHIPPED'];
 
 /** Trang HTML nhỏ chuyển hướng về frontend (dùng thay cho 302 vì API Gateway tự đi theo redirect của axios). */
@@ -49,7 +60,7 @@ export function escapeHtml(str: any): string {
 
 /** Không lưu chữ ký vào sổ giao dịch */
 function withoutSignature(query: Record<string, any>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(query).filter(([key]) => !key.startsWith('vnp_SecureHash')));
+  return Object.fromEntries(Object.entries(query).filter(([key]) => !key.startsWith('vnp_SecureHash') && key !== 'signature'));
 }
 
 @Controller('payments')
@@ -150,30 +161,30 @@ export class PaymentController {
       return this.createVnpayPayment(vnpayConfig, body, req);
     }
 
-    console.log(`[PaymentService] Yêu cầu tạo thanh toán cho Order: ${body.orderId}, Method: ${method}`);
+    // Cổng MoMo thật (sandbox): dùng khi đã cấu hình MOMO_PARTNER_CODE + MOMO_ACCESS_KEY + MOMO_SECRET_KEY
+    const momoConfig = getMomoConfig();
+    if (momoConfig && isMomoMethod(method)) {
+      return this.createMomoPayment(momoConfig, body);
+    }
 
-    // Ký token JWT mô phỏng thanh toán riêng biệt, hết hạn sau 10 phút
+    console.log(`[PaymentService] Yêu cầu tạo thanh toán cho Order: ${body.orderId}, Method: ${method}`);
+    return this.createSimulationLink(body.orderId);
+  }
+
+  /**
+   * Link trang mô phỏng, token ký riêng và hết hạn sau 10 phút.
+   * gatewayFallback: cổng thật đang lỗi. Dấu này nằm trong token do server ký nên khách không tự chọn được trang mô phỏng.
+   */
+  private createSimulationLink(orderId: string, gatewayFallback = false) {
     const simulationToken = jwt.sign(
-      { orderId: body.orderId },
+      { orderId, ...(gatewayFallback ? { gatewayFallback: true } : {}) },
       getPaymentSimulationSecret(),
       { expiresIn: '10m' },
     );
-
-    // Dùng PUBLIC_GATEWAY_URL (mặc định http://localhost:8000) và gắn token xác thực
-    const paymentUrl = `${getPublicGatewayUrl()}/api/v1/payments/simulate-success/${body.orderId}?token=${simulationToken}`;
-
-    let externalMockUrl = '';
-    if (method === 'MOMO') {
-      externalMockUrl = `https://test-payment.momo.vn/v2/gateway/pay?orderId=${body.orderId}&amount=${body.amount}`;
-    } else if (method === 'ATM') {
-      externalMockUrl = `https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_Amount=${body.amount * 100}&vnp_TxnRef=${body.orderId}`;
-    }
-
     return {
       success: true,
       message: 'Đã tạo link thanh toán',
-      paymentUrl,
-      externalMockUrl,
+      paymentUrl: `${getPublicGatewayUrl()}/api/v1/payments/simulate-success/${orderId}?token=${simulationToken}`,
       token: simulationToken,
       simulationToken,
     };
@@ -350,9 +361,9 @@ export class PaymentController {
     }
 
     const token = body.token || queryToken;
-    this.verifySimulationToken(token, body.orderId);
+    const { gatewayFallback } = this.verifySimulationToken(token, body.orderId);
 
-    const result = await this.processPaymentSuccess(body.orderId);
+    const result = await this.processPaymentSuccess(body.orderId, gatewayFallback === true);
     return {
       success: true,
       message: result.idempotent
@@ -403,22 +414,27 @@ export class PaymentController {
     return Math.floor(timeout - elapsed);
   }
 
-  // Tạo URL thanh toán VNPay có chữ ký HMAC-SHA512; số tiền luôn lấy từ đơn hàng, không tin số tiền client gửi
-  private async createVnpayPayment(cfg: VnpayConfig, body: { orderId: string }, req: Request) {
-    const order = await this.fetchOrder(body.orderId);
+  /** Đơn còn trả được qua cổng thật, kèm số tiền lấy từ đơn hàng (không tin số tiền client gửi) và số phút còn lại */
+  private async loadPayableOrder(orderId: string) {
+    const order = await this.fetchOrder(orderId);
     if (!order) {
-      throw new HttpException(`Không tìm thấy đơn hàng ${body.orderId}`, HttpStatus.NOT_FOUND);
+      throw new HttpException(`Không tìm thấy đơn hàng ${orderId}`, HttpStatus.NOT_FOUND);
     }
     this.assertPayable(order);
     const amount = Math.round(Number(order.total_amount));
     if (!Number.isFinite(amount) || amount <= 0) {
       throw new HttpException('Số tiền đơn hàng không hợp lệ', HttpStatus.BAD_REQUEST);
     }
-
     const expireMinutes = await this.getRemainingMinutes(order);
     if (expireMinutes < 1) {
       throw new HttpException('Đơn hàng đã quá hạn thanh toán, vui lòng đặt lại', HttpStatus.BAD_REQUEST);
     }
+    return { order, amount, expireMinutes };
+  }
+
+  // Tạo URL thanh toán VNPay có chữ ký HMAC-SHA512
+  private async createVnpayPayment(cfg: VnpayConfig, body: { orderId: string }, req: Request) {
+    const { order, amount, expireMinutes } = await this.loadPayableOrder(body.orderId);
 
     const { url, txnRef } = buildVnpayPaymentUrl(cfg, {
       orderId: body.orderId,
@@ -436,6 +452,39 @@ export class PaymentController {
       provider: 'VNPAY',
       paymentUrl: url,
       txnRef,
+    };
+  }
+
+  // Tạo giao dịch bên MoMo rồi trả trang thanh toán của MoMo
+  private async createMomoPayment(cfg: MomoConfig, body: { orderId: string }) {
+    const { order, amount } = await this.loadPayableOrder(body.orderId);
+    if (amount < MOMO_MIN_AMOUNT || amount > MOMO_MAX_AMOUNT) {
+      throw new HttpException('MoMo chỉ nhận thanh toán từ 1.000đ đến 50.000.000đ', HttpStatus.BAD_REQUEST);
+    }
+
+    let created: { payUrl: string; txnRef: string };
+    try {
+      created = await createMomoPayment(cfg, {
+        orderId: body.orderId,
+        amount,
+        redirectUrl: `${getPublicGatewayUrl()}/api/v1/payments/momo/return`,
+        ipnUrl: `${getPublicGatewayUrl()}/api/v1/payments/momo/ipn`,
+      });
+    } catch (err: any) {
+      console.error(`[PaymentService] Không tạo được giao dịch MoMo cho đơn ${body.orderId}: ${err?.message}`);
+      // Môi trường demo: MoMo lỗi thì vẫn trả thử được bằng trang mô phỏng
+      if (process.env.PAYMENT_SIMULATION === 'true') return this.createSimulationLink(body.orderId, true);
+      throw new HttpException('Cổng MoMo tạm thời không phản hồi, vui lòng thử lại sau', HttpStatus.BAD_GATEWAY);
+    }
+    await this.ledger.ensure(order, 'MOMO', created.txnRef);
+
+    console.log(`[PaymentService] Tạo link MoMo cho Order ${body.orderId}, mã ${created.txnRef}, số tiền ${amount}`);
+    return {
+      success: true,
+      message: 'Đã tạo link thanh toán MoMo',
+      provider: 'MOMO',
+      paymentUrl: created.payUrl,
+      txnRef: created.txnRef,
     };
   }
 
@@ -520,6 +569,83 @@ export class PaymentController {
     }
   }
 
+  /**
+   * Ghi nhận kết quả MoMo (chữ ký đã được kiểm tra). Return URL và IPN dùng chung vì MoMo gửi cùng một bộ tham số.
+   * Trả null khi không tìm thấy đơn hoặc số tiền không khớp.
+   */
+  private async recordMomo(result: Record<string, any>): Promise<Payment | null> {
+    const txnRef = String(result.orderId);
+    const order = await this.fetchOrder(parseOrderIdFromTxnRef(txnRef) || '');
+    if (!order || Math.round(Number(order.total_amount)) !== Number(result.amount)) return null;
+
+    const payment = await this.ledger.ensure(order, 'MOMO', txnRef);
+    const outcome = getMomoOutcome(result.resultCode);
+    const info = { responseCode: String(result.resultCode), raw: withoutSignature(result) };
+    if (outcome === 'success') {
+      return this.ledger.recordReceived(payment, {
+        ...info,
+        providerTransactionNo: result.transId ? String(result.transId) : null,
+      });
+    }
+    if (outcome === 'failed') await this.ledger.markFailed(payment, info);
+    return payment;
+  }
+
+  // Redirect URL: MoMo chuyển trình duyệt của khách về đây sau khi thanh toán
+  @Get('momo/return')
+  async momoReturn(@Query() query: Record<string, any>, @Res() res: Response) {
+    const cfg = getMomoConfig();
+    const orderId = parseOrderIdFromTxnRef(query?.orderId);
+    let result: 'success' | 'pending' | 'failed' | 'invalid' | 'error' | 'refund';
+
+    if (!cfg || !orderId || !verifyMomoResult(query, cfg)) {
+      result = 'invalid';
+    } else {
+      result = getMomoOutcome(query.resultCode);
+      try {
+        const payment = await this.recordMomo(query);
+        if (!payment) {
+          if (result === 'success') result = 'error';
+        } else if (payment.status === PaymentStatus.COMPLETED) {
+          result = 'success';
+        } else if (result === 'success') {
+          result = 'refund';
+        }
+      } catch (err: any) {
+        // Đã ghi sổ mà đơn chưa cập nhật kịp thì job đối soát xử lý tiếp; IPN cũng có thể đã ghi nhận trước
+        console.error(`[PaymentService] MoMo return lỗi khi xác nhận đơn ${orderId}: ${err?.message}`);
+        if (result === 'success') {
+          const latest = await this.fetchOrder(orderId);
+          result = latest && PAID_STATUSES.includes(latest.status) ? 'success' : 'error';
+        }
+      }
+    }
+
+    const target = `${getFrontendUrl()}/orders${orderId ? `/${encodeURIComponent(orderId)}` : ''}?payment=${result}&gateway=momo`;
+    console.log(`[PaymentService] MoMo return mã ${query?.orderId} resultCode=${query?.resultCode} -> ${result}`);
+    return res.status(HttpStatus.OK).type('html').send(renderRedirectHtml(target, 'Đang quay lại cửa hàng...'));
+  }
+
+  // IPN: máy chủ MoMo báo kết quả, yêu cầu phản hồi 204 trong 15 giây
+  @Post('momo/ipn')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async momoIpn(@Body() body: Record<string, any>): Promise<void> {
+    const cfg = getMomoConfig();
+    if (!cfg) throw new HttpException('Chưa cấu hình MoMo', HttpStatus.NOT_FOUND);
+    if (!verifyMomoResult(body, cfg)) throw new HttpException('Sai chữ ký', HttpStatus.BAD_REQUEST);
+
+    let payment: Payment | null;
+    try {
+      payment = await this.recordMomo(body);
+    } catch (err: any) {
+      // Tiền đã ghi sổ (nếu kịp) thì job đối soát tự cập nhật đơn sau
+      console.error(`[PaymentService] MoMo IPN lỗi, mã ${body.orderId}: ${err?.message}`);
+      throw new HttpException('Chưa ghi nhận được giao dịch', HttpStatus.SERVICE_UNAVAILABLE);
+    }
+    if (!payment) throw new HttpException('Không tìm thấy đơn hàng hoặc số tiền không khớp', HttpStatus.BAD_REQUEST);
+    console.log(`[PaymentService] MoMo IPN: mã ${body.orderId}, mã GD ${body.transId}, resultCode=${body.resultCode} -> ${getMomoOutcome(body.resultCode)}`);
+  }
+
   // ----- Sổ giao dịch cho nhân sự cửa hàng -----
 
   /** Danh tính do API Gateway gắn; main.ts đã xoá các header này nếu request không đi qua Gateway */
@@ -583,7 +709,7 @@ export class PaymentController {
     return { success: true, updated };
   }
 
-  private async processPaymentSuccess(orderId: string) {
+  private async processPaymentSuccess(orderId: string, gatewayFallback: boolean) {
     console.log(`[PaymentService] Đang xử lý thanh toán mô phỏng cho đơn hàng: ${orderId}`);
 
     // 1. Lấy thông tin đơn hàng hiện tại từ Order Service qua đường nội bộ
@@ -609,6 +735,10 @@ export class PaymentController {
 
     if (getVnpayConfig() && isVnpayMethod(paymentMethod)) {
       throw new HttpException('Đơn hàng này phải thanh toán qua cổng VNPay', HttpStatus.BAD_REQUEST);
+    }
+
+    if (getMomoConfig() && isMomoMethod(paymentMethod) && !gatewayFallback) {
+      throw new HttpException('Đơn hàng này phải thanh toán qua cổng MoMo', HttpStatus.BAD_REQUEST);
     }
 
     // 3. Kiểm tra trạng thái huỷ: từ chối 400
