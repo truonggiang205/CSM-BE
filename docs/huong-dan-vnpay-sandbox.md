@@ -1,7 +1,7 @@
 # Hướng dẫn bật cổng thanh toán VNPay sandbox 💳
 
 Phương thức **"Thẻ ATM nội địa / VNPay"** của CSM gọi **cổng VNPay thật ở môi trường sandbox** (không trừ tiền thật).
-MoMo và ZaloPay vẫn dùng trang mô phỏng như trước.
+MoMo có hướng dẫn riêng ở [huong-dan-momo-sandbox.md](huong-dan-momo-sandbox.md); ZaloPay vẫn dùng trang mô phỏng.
 
 ## 1. Đăng ký tài khoản merchant test (miễn phí)
 
@@ -78,4 +78,4 @@ Nếu chưa khai báo IPN, Return URL vẫn ghi nhận thanh toán khi khách qu
 - Đây là môi trường **sandbox**: không có tiền thật; muốn chạy thật cần ký hợp đồng merchant với VNPay và đổi `VNPAY_PAY_URL`, mã, khóa.
 - Chưa hỗ trợ hoàn tiền (refund) qua API VNPay; đơn đã thanh toán bị hủy phải hoàn tiền thủ công.
 - Nếu khách thanh toán xong **sau khi** đơn đã tự hủy do quá hạn, hệ thống trả IPN mã 02 và không ghi nhận; cần hoàn tiền thủ công.
-- MoMo và ZaloPay vẫn là mô phỏng.
+- ZaloPay vẫn là mô phỏng.
