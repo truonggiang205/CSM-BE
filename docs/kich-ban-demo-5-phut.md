@@ -107,7 +107,7 @@ sequenceDiagram
 * **Thao tác:**
   1. Chọn sản phẩm bất kỳ -> Vào trang thanh toán.
   2. Chọn phương thức **"MOMO"** -> Bấm **Đặt hàng ngay**.
-  3. Hệ thống tự động chuyển hướng sang giao diện **Mô phỏng Cổng thanh toán CSM**.
+  3. Hệ thống tự động chuyển hướng sang giao diện **Mô phỏng Cổng thanh toán CSM** (đã điền mã MoMo thì sang trang của MoMo, trả bằng thẻ thử trong [hướng dẫn MoMo](huong-dan-momo-sandbox.md)).
   4. Bấm nút **"Xác nhận thanh toán mô phỏng"**.
 * **Lời nói với thầy:** 
   > *"Cổng thanh toán sinh JWT token có hạn 10 phút mã hoá kèm orderId. Khi khách bấm xác nhận, hệ thống gọi API `simulate-success` chuyển đơn hàng sang `PAID` và tự động kích hoạt Bước 2 của Saga: `confirm-deduct` để trừ hàng thực tế khỏi kho."*

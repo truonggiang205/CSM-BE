@@ -132,6 +132,11 @@ export function isPublicEndpoint(method: string, pathUrl: string): boolean {
     return true;
   }
 
+  // 5. MoMo gọi lại (Redirect URL từ trình duyệt khách, IPN từ máy chủ MoMo) - xác thực bằng chữ ký HMAC, không có JWT
+  if ((m === 'GET' && normPath === '/payments/momo/return') || (m === 'POST' && normPath === '/payments/momo/ipn')) {
+    return true;
+  }
+
   return false;
 }
 

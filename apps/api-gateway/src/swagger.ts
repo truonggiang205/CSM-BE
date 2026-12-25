@@ -11,7 +11,7 @@ export function setupSwagger(app: INestApplication): void {
       '- **Product Service** (Port 3002): Quản lý danh mục và thông tin sản phẩm.\n' +
       '- **Inventory Service** (Port 3003): Quản lý chi nhánh (Haversine GPS), tồn kho đa chi nhánh, Saga giữ/trừ/hoàn kho với Pessimistic Locking và Idempotency.\n' +
       '- **Order Service** (Port 3004): Quản lý vòng đời đơn hàng (State Machine), điều phối phân tán Saga, truy vấn lọc đơn đa tiêu chí theo chi nhánh.\n' +
-      '- **Payment Service** (Port 3005): Mô phỏng cổng thanh toán trực tuyến bảo mật (Momo / ATM), chống tấn công bypass.\n' +
+      '- **Payment Service** (Port 3005): Cổng VNPay và MoMo sandbox, trang mô phỏng khi chưa cấu hình cổng.\n' +
       '- **Notification Service** (Port 3006): Nhận sự kiện đơn hàng qua RabbitMQ, lưu thông báo trong ứng dụng và email đăng ký nhận tin.\n'
     )
     .setVersion('1.0.0')
@@ -1028,8 +1028,8 @@ export function setupSwagger(app: INestApplication): void {
     '/api/v1/payments/create': {
       post: {
         tags: ['6. Payments'],
-        summary: 'Tạo link thanh toán trực tuyến mô phỏng',
-        description: 'Tạo URL thanh toán có gắn token ký số JWT thời hạn 10 phút. BẢO MẬT: Bắt buộc xác thực chủ đơn hoặc ADMIN.',
+        summary: 'Tạo link thanh toán trực tuyến (VNPay, MoMo sandbox hoặc trang mô phỏng)',
+        description: 'Đơn ATM và MOMO đi qua cổng VNPay và MoMo khi đã cấu hình; còn lại là trang mô phỏng gắn token JWT thời hạn 10 phút. BẢO MẬT: Bắt buộc xác thực chủ đơn hoặc ADMIN.',
         security: [{ BearerAuth: [] }],
         requestBody: {
           required: true,
@@ -1087,6 +1087,34 @@ export function setupSwagger(app: INestApplication): void {
         summary: 'IPN của VNPay (máy chủ VNPay gọi máy chủ CSM báo kết quả giao dịch)',
         description: 'Trả JSON { RspCode, Message } theo chuẩn VNPay: 00 thành công, 01 không thấy đơn, 02 đơn đã xác nhận, 04 sai số tiền, 97 sai chữ ký, 99 lỗi khác.',
         responses: { 200: { description: '{ "RspCode": "00", "Message": "Confirm Success" }' } },
+      },
+    },
+
+    '/api/v1/payments/momo/return': {
+      get: {
+        tags: ['6. Payments'],
+        summary: 'Redirect URL của MoMo sandbox (trình duyệt khách quay về sau khi thanh toán)',
+        description: 'Kiểm tra chữ ký HMAC-SHA256 (signature), đối chiếu số tiền, ghi sổ giao dịch, chuyển đơn sang PAID khi thành công, rồi chuyển hướng về /orders/{orderId}?payment=success|pending|failed|refund|invalid|error&gateway=momo. Công khai, không cần JWT.',
+        parameters: [
+          { name: 'orderId', in: 'query', required: true, schema: { type: 'string' }, description: '<orderId>-<hậu tố thời gian>' },
+          { name: 'amount', in: 'query', required: true, schema: { type: 'string' } },
+          { name: 'resultCode', in: 'query', required: true, schema: { type: 'string' } },
+          { name: 'signature', in: 'query', required: true, schema: { type: 'string' } },
+        ],
+        responses: { 200: { description: 'Trang HTML chuyển hướng về frontend' } },
+      },
+    },
+
+    '/api/v1/payments/momo/ipn': {
+      post: {
+        tags: ['6. Payments'],
+        summary: 'IPN của MoMo (máy chủ MoMo gọi máy chủ CSM báo kết quả giao dịch)',
+        responses: {
+          204: { description: 'Đã ghi nhận kết quả' },
+          400: { description: 'Sai chữ ký, không tìm thấy đơn hoặc số tiền không khớp' },
+          404: { description: 'Chưa cấu hình MoMo' },
+          503: { description: 'Chưa cập nhật được đơn, job đối soát sẽ thử lại' },
+        },
       },
     },
 

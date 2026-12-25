@@ -906,7 +906,8 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
             // Chuyển tiếp IP khách để cổng VNPay ghi nhận vnp_IpAddr
             ...(req.headers?.['x-forwarded-for'] ? { 'x-forwarded-for': String(req.headers['x-forwarded-for']) } : {}),
           },
-          timeout: 10_000,
+          // Dài hơn thời gian payment-service chờ MoMo tạo giao dịch (15 giây)
+          timeout: 20_000,
         },
       );
       return paymentRes.data.paymentUrl || '';

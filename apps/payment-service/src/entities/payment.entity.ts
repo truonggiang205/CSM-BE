@@ -29,11 +29,11 @@ export class Payment {
   @Column({ type: 'varchar', length: 100, default: '' })
   branch_id: string;
 
-  /** VNPAY hoặc SIMULATION */
+  /** VNPAY, MOMO hoặc SIMULATION */
   @Column({ type: 'varchar', length: 20 })
   provider: string;
 
-  /** Mã tham chiếu gửi sang cổng (vnp_TxnRef) */
+  /** Mã tham chiếu gửi sang cổng (vnp_TxnRef, orderId của MoMo) */
   @Column({ type: 'varchar', length: 100, unique: true })
   txn_ref: string;
 
@@ -43,7 +43,7 @@ export class Payment {
   @Column({ type: 'varchar', length: 20, default: PaymentStatus.CREATED })
   status: PaymentStatus;
 
-  /** Mã giao dịch phía cổng (vnp_TransactionNo), dùng để đối soát và hoàn tiền */
+  /** Mã giao dịch phía cổng (vnp_TransactionNo, transId), dùng để đối soát và hoàn tiền */
   @Column({ type: 'varchar', length: 64, nullable: true })
   provider_transaction_no?: string | null;
 
