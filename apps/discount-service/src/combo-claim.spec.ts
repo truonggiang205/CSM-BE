@@ -42,9 +42,9 @@ function createLockingDataSource(rows: Map<string, Combo>) {
             return qb;
           },
         }),
-        save: async (entity: Combo) => {
-          staged.set(entity.id, entity);
-          return entity;
+        update: async (_entity: unknown, id: string, changes: Partial<Combo>) => {
+          staged.set(id, { ...rows.get(id)!, ...changes });
+          return { affected: 1 };
         },
       };
       try {

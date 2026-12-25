@@ -84,6 +84,12 @@ export class CreateOrderDto {
   @IsOptional()
   @IsString()
   voucherCode?: string;
+
+  /** Tổng tiền khách đang nhìn thấy. Có gửi thì server từ chối (409) khi tổng thật đã khác. */
+  @IsOptional()
+  @IsNumber({}, { message: 'Tổng tiền dự kiến không hợp lệ' })
+  @Min(0, { message: 'Tổng tiền dự kiến không hợp lệ' })
+  expectedTotal?: number;
 }
 
 export class UpdateOrderStatusDto {

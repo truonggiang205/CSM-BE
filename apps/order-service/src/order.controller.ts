@@ -24,7 +24,7 @@ import { randomUUID } from 'crypto';
 import axios from 'axios';
 import { EVENT_TYPES, requireEnv } from '@csm/config';
 import { OrderEventsService } from './messaging/order-events.service';
-import { Order, OrderStatus } from './entities/order.entity';
+import { CompensationStep, Order, OrderStatus } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderReview } from './entities/order-review.entity';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -38,12 +38,14 @@ import {
   isPaymentMethodEnabled,
 } from './settings/store-settings.service';
 
-import { CreateOrderDto, UpdateOrderStatusDto } from './dto/create-order.dto';
+import { CreateOrderDto, MAX_LINE_QUANTITY, UpdateOrderStatusDto } from './dto/create-order.dto';
 import { QueryOrderDto, QueryMyOrderDto } from './dto/query-order.dto';
 
 const INVENTORY_SERVICE_URL = process.env.INVENTORY_SERVICE_URL || 'http://localhost:3003';
 /** Hàng giữ lâu hơn mức này mà không có đơn tương ứng thì coi là phần sót lại của lần đặt hàng dở dang */
 const ORPHAN_RESERVATION_MINUTES = 5;
+/** Lâu hơn thời gian lệnh huỷ tự thử lại, để job không chạy chồng lên lệnh huỷ đang làm dở */
+const COMPENSATION_RETRY_AFTER_MS = 60_000;
 const PRODUCT_SERVICE_URL = process.env.PRODUCT_SERVICE_URL || 'http://localhost:3002';
 const PAYMENT_SERVICE_URL = process.env.PAYMENT_SERVICE_URL || 'http://localhost:3005';
 const DISCOUNT_SERVICE_URL = process.env.DISCOUNT_SERVICE_URL || 'http://localhost:3007';
@@ -77,6 +79,56 @@ function isOrderPaid(order: Pick<Order, 'status' | 'payment_method' | 'paid_at'>
   return order.status === OrderStatus.DELIVERING && (!isCodOrder(order) || Boolean(order.paid_at));
 }
 
+/** Đơn chưa kết thúc: còn chờ thanh toán, chuẩn bị hoặc đang giao */
+const ACTIVE_ORDER_STATUSES = [OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PAID, OrderStatus.DELIVERING];
+
+/** Gộp các dòng trùng mã. Giới hạn mua mỗi khách tính theo món, để lẻ thành nhiều dòng thì bị tính sai. */
+function mergeLines<T extends { quantity: number }>(lines: T[] | undefined, idOf: (line: T) => string): T[] {
+  const merged = new Map<string, T>();
+  for (const line of lines || []) {
+    const id = String(idOf(line));
+    const quantity = (merged.get(id)?.quantity || 0) + (Number(line.quantity) || 1);
+    if (quantity > MAX_LINE_QUANTITY) {
+      throw new HttpException(`Mỗi sản phẩm hoặc combo đặt tối đa ${MAX_LINE_QUANTITY}`, HttpStatus.BAD_REQUEST);
+    }
+    merged.set(id, { ...line, quantity });
+  }
+  return Array.from(merged.values());
+}
+
+function formatVnd(amount: number): string {
+  return `${new Intl.NumberFormat('vi-VN').format(Math.round(amount))}đ`;
+}
+
+/** Số lượng từng sản phẩm thực tế ra khỏi kho: món lẻ + các món nằm trong combo */
+function aggregateInventoryItems(orderItems: OrderItem[] | undefined) {
+  const qtyMap = new Map<string, number>();
+  const add = (productId: string, quantity: number) => qtyMap.set(productId, (qtyMap.get(productId) || 0) + quantity);
+  for (const item of orderItems || []) {
+    if (item.item_type === 'COMBO' && Array.isArray(item.combo_items_snapshot)) {
+      for (const ci of item.combo_items_snapshot) {
+        add(ci.productId, (Number(ci.quantity) || 1) * (Number(item.quantity) || 1));
+      }
+    } else {
+      add(item.product_id, Number(item.quantity) || 1);
+    }
+  }
+  return Array.from(qtyMap.entries()).map(([productId, quantity]) => ({ productId, quantity }));
+}
+
+/** Những phần phải trả lại khi huỷ đơn. Đơn PENDING mới giữ hàng, kho đã nhả trước khi đổi trạng thái. */
+function requiredCompensations(order: Order, oldStatus: OrderStatus): CompensationStep[] {
+  const items = order.items || [];
+  const steps: CompensationStep[] = [];
+  if (oldStatus !== OrderStatus.PENDING) steps.push('STOCK');
+  const paidOnline = !isCodOrder(order) && (oldStatus === OrderStatus.PAID || oldStatus === OrderStatus.DELIVERING);
+  if (paidOnline && Number(order.total_amount) !== 0) steps.push('REFUND');
+  if (order.voucher_code) steps.push('VOUCHER');
+  if (items.some((item) => item.item_type !== 'COMBO')) steps.push('FLASH_SALE');
+  if (items.some((item) => item.item_type === 'COMBO' && item.combo_id)) steps.push('COMBO');
+  return steps;
+}
+
 /** Đọc danh sách trạng thái cách nhau dấu phẩy, ví dụ CONFIRMED,PAID */
 function parseStatuses(raw: string): OrderStatus[] {
   const valid = Object.values(OrderStatus);
@@ -94,6 +146,7 @@ function parseStatuses(raw: string): OrderStatus[] {
 export class OrderController implements OnModuleInit, OnModuleDestroy {
   private expiryTimer?: NodeJS.Timeout;
   private expiryRunning = false;
+  private compensationRunning = false;
 
   constructor(
     @InjectRepository(Order)
@@ -123,6 +176,9 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       );
       this.reconcileReservations().catch((e) =>
         console.error('[OrderService] Job đối soát hàng giữ lỗi:', e?.message || e),
+      );
+      this.resumeCompensations().catch((e) =>
+        console.error('[OrderService] Job làm nốt phần hoàn trả của đơn đã huỷ lỗi:', e?.message || e),
       );
     }, getExpiryCheckIntervalMs());
     this.expiryTimer.unref?.();
@@ -210,6 +266,80 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     return result;
   }
 
+  /**
+   * Chạy các bước hoàn trả của một đơn đã huỷ, trả về những bước chưa xong.
+   * Mọi bước đều idempotent theo mã đơn ở service nhận nên gọi lại không hoàn hai lần.
+   */
+  private async runCompensations(order: Order, steps: CompensationStep[]): Promise<CompensationStep[]> {
+    const options = { headers: { 'x-internal-secret': process.env.INTERNAL_SECRET || '' }, timeout: 5000 };
+    const actions: Record<CompensationStep, () => Promise<unknown>> = {
+      STOCK: () => callInventory('return-stock', order.branch_id, order.id, aggregateInventoryItems(order.items)),
+      REFUND: () => axios.post(`${PAYMENT_SERVICE_URL}/payments/refund-required`, { orderId: order.id }, options),
+      VOUCHER: () =>
+        axios.post(
+          `${DISCOUNT_SERVICE_URL}/discounts/vouchers/release`,
+          { code: order.voucher_code, userId: order.user_id, orderId: order.id },
+          options,
+        ),
+      // Trả đúng số suất đơn này đã giữ, về đúng ca kể cả ca đã kết thúc -> khách được mua lại
+      FLASH_SALE: () => axios.post(`${DISCOUNT_SERVICE_URL}/flash-sales/release`, { orderId: order.id }, options),
+      COMBO: () =>
+        axios.post(
+          `${DISCOUNT_SERVICE_URL}/combos/rollback-purchase`,
+          {
+            orderId: order.id,
+            combos: (order.items || [])
+              .filter((item) => item.item_type === 'COMBO' && item.combo_id)
+              .map((item) => ({ comboId: item.combo_id, quantity: item.quantity })),
+          },
+          options,
+        ),
+    };
+
+    const results = await Promise.all(
+      steps.map(async (step) => {
+        try {
+          await withRetry(actions[step]);
+          return null;
+        } catch (err: any) {
+          console.error(`[OrderService] Bước hoàn trả ${step} của đơn ${order.id} chưa xong:`, err?.message || err);
+          return step;
+        }
+      }),
+    );
+    return results.filter((step): step is CompensationStep => step !== null);
+  }
+
+  /** Làm nốt các bước hoàn trả còn thiếu của đơn đã huỷ (service đích tạm ngưng, hoặc order-service dừng giữa chừng) */
+  async resumeCompensations(now: Date = new Date()): Promise<string[]> {
+    if (this.compensationRunning) return [];
+    this.compensationRunning = true;
+    try {
+      const orders = await this.orderRepository
+        .createQueryBuilder('order')
+        .addSelect('order.pending_compensations')
+        .leftJoinAndSelect('order.items', 'items')
+        .where('order.status = :status', { status: OrderStatus.CANCELLED })
+        .andWhere('order.cancelled_at < :before', { before: new Date(now.getTime() - COMPENSATION_RETRY_AFTER_MS) })
+        .andWhere('JSON_LENGTH(order.pending_compensations) > 0')
+        .orderBy('order.cancelled_at', 'DESC')
+        .take(50)
+        .getMany();
+
+      const finished: string[] = [];
+      for (const order of orders) {
+        const remaining = await this.runCompensations(order, order.pending_compensations || []);
+        await this.orderRepository.update({ id: order.id }, { pending_compensations: remaining });
+        if (remaining.length > 0) continue;
+        finished.push(order.id);
+        console.log(`[OrderService] Đã làm nốt phần hoàn trả của đơn ${order.id}`);
+      }
+      return finished;
+    } finally {
+      this.compensationRunning = false;
+    }
+  }
+
   @Get('health')
   async getHealth() {
     // Healthcheck không phụ thuộc RabbitMQ: broker tạm sập thì đơn vẫn đặt được, sự kiện chờ trong outbox
@@ -226,7 +356,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
 
   @Post()
   async createOrder(@Req() req: any, @Body() dto: CreateOrderDto) {
-    const { branchId, items = [], combos = [], shippingAddress, recipientName, recipientPhone, note, paymentMethod, voucherCode } = dto;
+    const { branchId, shippingAddress, recipientName, recipientPhone, note, paymentMethod, voucherCode } = dto;
     const userId = req.user?.id || req.headers['x-user-id'] || 'anonymous';
     const orderId = randomUUID();
 
@@ -237,7 +367,9 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       if (existing) return this.buildCreateResponse(existing, req, true);
     }
 
-    if ((!items || items.length === 0) && (!combos || combos.length === 0)) {
+    const items = mergeLines(dto.items, (i) => i.productId);
+    const combos = mergeLines(dto.combos, (c) => c.comboId);
+    if (items.length === 0 && combos.length === 0) {
       throw new HttpException('Đơn hàng phải có ít nhất 1 sản phẩm hoặc combo', HttpStatus.BAD_REQUEST);
     }
 
@@ -250,15 +382,20 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    // --- BƯỚC 0.1: XÁC THỰC CHI NHÁNH TỒN TẠI (INVENTORY SERVICE) ---
+    // --- BƯỚC 0.1: XÁC THỰC CHI NHÁNH TỒN TẠI VÀ ĐANG HOẠT ĐỘNG (INVENTORY SERVICE) ---
+    let branch: any;
     try {
-      const bRes = await axios.get(`${INVENTORY_SERVICE_URL}/branches/${branchId}`);
-      if (!bRes.data || !bRes.data.id) {
-        throw new Error('Branch not found');
-      }
+      branch = (await axios.get(`${INVENTORY_SERVICE_URL}/branches/${branchId}`)).data;
+      if (!branch?.id) throw new Error('Branch not found');
     } catch {
       throw new HttpException(
         `Chi nhánh với ID '${branchId}' không tồn tại trong hệ thống`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    if (branch.is_active === false) {
+      throw new HttpException(
+        `Chi nhánh "${branch.name || branchId}" đang tạm đóng, vui lòng chọn chi nhánh khác`,
         HttpStatus.BAD_REQUEST,
       );
     }
@@ -271,15 +408,14 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     const flashAllocationMap = new Map<string, { saleQuantity: number; salePrice: number }>();
     let flashClaimed = false;
     // Suất combo giữ ở BƯỚC 0.6 — trả lại cùng lúc với suất Giờ Vàng khi đơn thất bại
-    let claimedCombos: Array<{ comboId: string; quantity: number }> = [];
+    let comboClaimed = false;
     const releaseFlashSale = async () => {
-      if (claimedCombos.length > 0) {
-        const toRelease = claimedCombos;
-        claimedCombos = [];
+      if (comboClaimed) {
+        comboClaimed = false;
         try {
           await axios.post(
             `${DISCOUNT_SERVICE_URL}/combos/rollback-purchase`,
-            { combos: toRelease },
+            { orderId },
             { headers: internalHeaders, timeout: 5000 },
           );
         } catch (e: any) {
@@ -297,9 +433,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
         console.error('[OrderService] Hoàn suất Giờ Vàng thất bại:', e?.message);
       }
     };
-    const regularRequest = (items || [])
-      .map((i) => ({ productId: String(i.productId), quantity: Number(i.quantity) || 1 }))
-      .filter((i) => i.productId);
+    const regularRequest = items.map((i) => ({ productId: String(i.productId), quantity: i.quantity }));
     if (regularRequest.length > 0) {
       try {
         const claimRes = await axios.post(
@@ -317,7 +451,9 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
           }
         }
       } catch (e: any) {
-        // Không giữ được suất (discount-service lỗi): vẫn cho đặt nhưng tính giá gốc, không bán lố suất sale
+        // Không giữ được suất (discount-service lỗi): vẫn cho đặt nhưng tính giá gốc, không bán lố suất sale.
+        // Không có phản hồi thì suất có thể đã được giữ, nếu đơn thất bại vẫn phải trả lại
+        flashClaimed = !e?.response;
         console.error('[OrderService] Không giữ được suất Giờ Vàng, tính giá gốc:', e?.message);
       }
     }
@@ -335,7 +471,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     let verifiedCombos: typeof verifiedRegularItems;
     try {
     verifiedRegularItems = (await Promise.all(
-      (items || []).map(async (item) => {
+      items.map(async (item) => {
         let product: any;
         try {
           const pRes = await axios.get(`${PRODUCT_SERVICE_URL}/products/${item.productId}`);
@@ -384,7 +520,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     )).flat();
 
     verifiedCombos = await Promise.all(
-      (combos || []).map(async (comboReq) => {
+      combos.map(async (comboReq) => {
         let comboData: any;
         try {
           const cRes = await axios.get(`${DISCOUNT_SERVICE_URL}/combos/${comboReq.comboId}`);
@@ -436,6 +572,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
               quantity: Math.max(1, Number(ci.quantity) || 1),
             }))
           : [];
+        await this.assertComboItemsOnSale(comboData.name, comboItemsSnapshot);
 
         return {
           productId: String(comboData.id),
@@ -459,11 +596,13 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       try {
         await axios.post(
           `${DISCOUNT_SERVICE_URL}/combos/claim`,
-          { combos: comboRequest },
+          { orderId, combos: comboRequest },
           { headers: internalHeaders, timeout: 5000 },
         );
-        claimedCombos = comboRequest;
+        comboClaimed = true;
       } catch (e: any) {
+        // Không có phản hồi: suất combo có thể đã được giữ nên vẫn phải trả lại
+        comboClaimed = !e?.response;
         await releaseFlashSale();
         throw new HttpException(
           e?.response?.data?.message || 'Không giữ được suất combo, vui lòng thử lại',
@@ -578,10 +717,26 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
 
     const totalAmount = Math.max(0, subtotal + shippingFee - discountAmount);
 
-    // --- BƯỚC 2: TẠO ĐƠN HÀNG VÀ LƯU DATABASE (STATUS: PENDING, GIÁ CHUẨN TỪ SERVER) ---
+    // Giá, phí ship hoặc suất ưu đãi đã đổi so với số tiền khách đang nhìn thấy: báo lại chứ không tự lập đơn giá khác
+    if (dto.expectedTotal !== undefined && Math.abs(totalAmount - dto.expectedTotal) >= 1) {
+      await compensate();
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.CONFLICT,
+          code: 'PRICE_CHANGED',
+          message: `Tổng tiền đơn hàng đã đổi từ ${formatVnd(dto.expectedTotal)} thành ${formatVnd(totalAmount)}. Vui lòng kiểm tra lại rồi đặt hàng.`,
+          totalAmount,
+        },
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    // --- BƯỚC 2: TẠO ĐƠN HÀNG VÀ LƯU DATABASE (GIÁ CHUẨN TỪ SERVER) ---
     try {
       const isCod = !paymentMethod || paymentMethod.toUpperCase() === 'COD';
-      const initialStatus = isCod ? OrderStatus.CONFIRMED : OrderStatus.PENDING;
+      // Đơn online 0đ (voucher giảm hết) không có gì để trả qua cổng nên coi như đã thanh toán
+      const initialStatus = isCod ? OrderStatus.CONFIRMED : totalAmount > 0 ? OrderStatus.PENDING : OrderStatus.PAID;
+      const placedAt = new Date();
 
       const order = this.orderRepository.create({
         id: orderId,
@@ -598,7 +753,8 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
         total_amount: totalAmount,
         payment_method: paymentMethod || 'COD',
         status: initialStatus,
-        confirmed_at: initialStatus === OrderStatus.CONFIRMED ? new Date() : null,
+        confirmed_at: initialStatus === OrderStatus.PENDING ? null : placedAt,
+        paid_at: initialStatus === OrderStatus.PAID ? placedAt : null,
       });
 
       order.items = verifiedItems.map(item => this.orderItemRepository.create({
@@ -632,13 +788,13 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      // Đơn COD: trừ kho chính thức SAU khi voucher đã claim thành công. Nếu trừ kho lỗi thì rollback toàn bộ,
-      // không được để đơn CONFIRMED trong khi kho chưa trừ và hàng bị giữ mãi.
-      if (initialStatus === OrderStatus.CONFIRMED) {
+      // Đơn COD và đơn 0đ: trừ kho chính thức SAU khi voucher đã claim thành công. Nếu trừ kho lỗi thì rollback toàn bộ,
+      // không được để đơn đã xác nhận trong khi kho chưa trừ và hàng bị giữ mãi.
+      if (initialStatus !== OrderStatus.PENDING) {
         try {
           await callInventory('confirm-deduct', branchId, orderId, aggregatedInventoryItems);
         } catch (confirmErr: any) {
-          console.error('[OrderService] Confirm deduct kho thất bại, rollback đơn COD:', confirmErr?.message);
+          console.error('[OrderService] Confirm deduct kho thất bại, rollback đơn:', confirmErr?.message);
           throw new HttpException(
             'Hệ thống kho đang bận, chưa thể xác nhận đơn. Vui lòng thử đặt lại sau ít phút.',
             HttpStatus.SERVICE_UNAVAILABLE,
@@ -663,6 +819,34 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
 
     // --- BƯỚC 4: LẤY LINK THANH TOÁN NẾU LÀ CỔNG ONLINE ---
     return this.buildCreateResponse(savedOrder, req, false);
+  }
+
+  /** Combo vẫn đang bật nhưng một món bên trong đã ngừng bán thì không nhận đơn */
+  private async assertComboItemsOnSale(
+    comboName: string,
+    comboItems: Array<{ productId: string; productName: string }>,
+  ): Promise<void> {
+    await Promise.all(
+      comboItems.map(async ({ productId, productName }) => {
+        let product: any = null;
+        try {
+          product = (await axios.get(`${PRODUCT_SERVICE_URL}/products/${productId}`)).data;
+        } catch (err: any) {
+          if (err?.response?.status !== HttpStatus.NOT_FOUND) {
+            throw new HttpException(
+              `Chưa kiểm tra được các món trong combo "${comboName}", vui lòng thử lại`,
+              HttpStatus.SERVICE_UNAVAILABLE,
+            );
+          }
+        }
+        if (!product || product.is_active === false) {
+          throw new HttpException(
+            `Combo "${comboName}" có món "${product?.name || productName}" đang tạm ngưng bán, vui lòng bỏ khỏi giỏ hàng`,
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+      }),
+    );
   }
 
   private readIdempotencyKey(req: any): string | null {
@@ -766,9 +950,9 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
         if (newStatus !== OrderStatus.CANCELLED) {
           throw new HttpException('Khách hàng không có quyền chuyển sang trạng thái này', HttpStatus.FORBIDDEN);
         }
-        if (oldStatus !== OrderStatus.PENDING && oldStatus !== OrderStatus.CONFIRMED) {
+        if (oldStatus !== OrderStatus.PENDING) {
           throw new HttpException(
-            'Khách hàng chỉ có quyền huỷ đơn hàng khi đơn chưa được giao',
+            'Cửa hàng đã nhận đơn nên bạn không thể tự huỷ, vui lòng liên hệ cửa hàng',
             HttpStatus.FORBIDDEN,
           );
         }
@@ -872,21 +1056,6 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const aggregateInventoryItems = (orderItems: OrderItem[]) => {
-      const qtyMap = new Map<string, number>();
-      for (const item of orderItems || []) {
-        if (item.item_type === 'COMBO' && Array.isArray(item.combo_items_snapshot)) {
-          for (const ci of item.combo_items_snapshot) {
-            const addQty = (Number(ci.quantity) || 1) * (Number(item.quantity) || 1);
-            qtyMap.set(ci.productId, (qtyMap.get(ci.productId) || 0) + addQty);
-          }
-        } else {
-          qtyMap.set(item.product_id, (qtyMap.get(item.product_id) || 0) + (Number(item.quantity) || 1));
-        }
-      }
-      return Array.from(qtyMap.entries()).map(([productId, quantity]) => ({ productId, quantity }));
-    };
-
     const inventoryItemsForOrder = aggregateInventoryItems(order.items);
 
     // 3. Đơn PENDING mới chỉ giữ hàng: kho quyết định bên nào thắng khi thanh toán và huỷ đến cùng lúc.
@@ -930,9 +1099,14 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     // Đơn COD: nhân viên xác nhận đã giao cũng là xác nhận đã thu đủ tiền của khách
     if (isCod && newStatus === OrderStatus.SHIPPED && !order.paid_at) changes.paid_at = now;
 
+    // Ghi phần phải hoàn trả cùng lúc với trạng thái huỷ: bước nào chưa xong thì job làm nốt
+    const compensations = newStatus === OrderStatus.CANCELLED ? requiredCompensations(order, oldStatus) : [];
+    const rowChanges: Partial<Order> =
+      compensations.length > 0 ? { ...changes, pending_compensations: compensations } : changes;
+
     const claimed = this.orderEvents
-      ? await this.orderEvents.transitionOrder(order, oldStatus, changes)
-      : Boolean((await this.orderRepository.update({ id: order.id, status: oldStatus }, changes)).affected);
+      ? await this.orderEvents.transitionOrder(order, oldStatus, rowChanges)
+      : Boolean((await this.orderRepository.update({ id: order.id, status: oldStatus }, rowChanges)).affected);
     if (!claimed) {
       const latest = await this.orderRepository.findOne({ where: { id }, relations: ['items'] });
       if (latest?.status === newStatus) return latest;
@@ -943,70 +1117,13 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     }
     Object.assign(order, changes);
 
-    // Huỷ đơn đã trừ kho chính thức (CONFIRMED / PAID / DELIVERING, vd. đơn COD) -> hoàn hàng về kho
-    if (newStatus === OrderStatus.CANCELLED && oldStatus !== OrderStatus.PENDING) {
+    if (compensations.length > 0) {
+      const remaining = await this.runCompensations(order, compensations);
       try {
-        await withRetry(() => callInventory('return-stock', order.branch_id, order.id, inventoryItemsForOrder));
+        await this.orderRepository.update({ id: order.id }, { pending_compensations: remaining });
       } catch (err: any) {
-        console.error(`[OrderService] Hoàn kho thất bại khi huỷ đơn ${order.id}:`, err?.message || err);
-      }
-    }
-
-    // Đơn online đã nhận tiền mà bị huỷ -> ghi vào sổ giao dịch là cần hoàn tiền cho khách
-    const wasPaidOnline =
-      !isCod &&
-      (oldStatus === OrderStatus.PAID || oldStatus === OrderStatus.DELIVERING);
-    if (newStatus === OrderStatus.CANCELLED && wasPaidOnline) {
-      try {
-        await withRetry(() =>
-          axios.post(
-            `${PAYMENT_SERVICE_URL}/payments/refund-required`,
-            { orderId: order.id },
-            { headers: { 'x-internal-secret': process.env.INTERNAL_SECRET || '' }, timeout: 5000 },
-          ),
-        );
-      } catch (err: any) {
-        console.error(`[OrderService] Chưa ghi được yêu cầu hoàn tiền cho đơn ${order.id}:`, err?.message || err);
-      }
-    }
-
-    // SAGA ROLLBACK: Hoàn lại lượt sử dụng voucher nếu đơn hàng bị huỷ
-    if (newStatus === OrderStatus.CANCELLED) {
-      if (order.voucher_code) {
-        try {
-          console.log(`[OrderService] Đơn hàng ${order.id} bị huỷ, gọi release voucher ${order.voucher_code}...`);
-          await axios.post(
-            `${DISCOUNT_SERVICE_URL}/discounts/vouchers/release`,
-            {
-              code: order.voucher_code,
-              userId: order.user_id,
-              orderId: order.id,
-            },
-            {
-              headers: {
-                'x-internal-secret': requireEnv('INTERNAL_SECRET'),
-              },
-              timeout: 5000,
-            },
-          );
-        } catch (err: any) {
-          console.error(`[OrderService] Hoàn voucher thất bại khi huỷ đơn ${order.id}:`, err?.message || err);
-        }
-      }
-
-      // Trả lại đúng số suất Giờ Vàng đơn này đã giữ (về đúng ca, kể cả ca đã kết thúc) -> khách được mua lại
-      axios.post(`${DISCOUNT_SERVICE_URL}/flash-sales/release`, {
-        orderId: order.id,
-      }, { headers: { 'x-internal-secret': process.env.INTERNAL_SECRET || '' }, timeout: 5000 }).catch((e) => console.error('[OrderService] Hoàn lại suất Giờ Vàng thất bại:', e?.message));
-
-      const comboOrderItems = (order.items || []).filter((item) => item.item_type === 'COMBO' && item.combo_id);
-      if (comboOrderItems.length > 0) {
-        axios.post(`${DISCOUNT_SERVICE_URL}/combos/rollback-purchase`, {
-          combos: comboOrderItems.map((item) => ({
-            comboId: item.combo_id,
-            quantity: item.quantity,
-          })),
-        }, { headers: { 'x-internal-secret': process.env.INTERNAL_SECRET || '' }, timeout: 5000 }).catch((e) => console.error('[OrderService] Hoàn lại lượt mua combo thất bại:', e?.message));
+        // Đơn đã huỷ xong; danh sách cũ còn nguyên nên job chạy lại, các bước đều idempotent
+        console.error(`[OrderService] Chưa ghi được kết quả hoàn trả của đơn ${order.id}:`, err?.message || err);
       }
     }
 
@@ -1215,10 +1332,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
   @Get('branch/:branchId/active-count')
   async getActiveOrdersCount(@Param('branchId') branchId: string) {
     const count = await this.orderRepository.count({
-      where: [
-        { branch_id: branchId, status: OrderStatus.PENDING },
-        { branch_id: branchId, status: OrderStatus.CONFIRMED },
-      ],
+      where: { branch_id: branchId, status: In(ACTIVE_ORDER_STATUSES) },
     });
     return { branchId, count };
   }
@@ -1322,8 +1436,8 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     if (order.user_id !== String(userId)) {
       throw new HttpException('Bạn không có quyền đánh giá đơn hàng này', HttpStatus.FORBIDDEN);
     }
-    if (!isOrderPaid(order)) {
-      throw new HttpException('Chỉ có thể đánh giá đơn hàng đã thanh toán hoặc đã giao', HttpStatus.BAD_REQUEST);
+    if (order.status !== OrderStatus.SHIPPED) {
+      throw new HttpException('Chỉ có thể đánh giá đơn hàng đã giao', HttpStatus.BAD_REQUEST);
     }
     const existing = await this.orderReviewRepository.findOne({ where: { order_id: id } });
     if (existing) {

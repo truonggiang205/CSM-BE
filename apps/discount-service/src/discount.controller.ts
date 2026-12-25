@@ -289,10 +289,11 @@ export class DiscountController {
   @Post(['combos/claim', 'discounts/combos/claim'])
   claimComboPurchases(
     @Body('combos') combos: Array<{ comboId: string; quantity: number }>,
+    @Body('orderId') orderId?: string,
     @Req() req?: any,
   ) {
     assertInternalOrAdmin(req);
-    return this.discountService.claimComboPurchases(combos || []);
+    return this.discountService.claimComboPurchases(combos || [], orderId);
   }
 
   @Post(['combos/record-purchase', 'discounts/combos/record-purchase'])
@@ -307,10 +308,11 @@ export class DiscountController {
   @Post(['combos/rollback-purchase', 'discounts/combos/rollback-purchase'])
   rollbackComboPurchases(
     @Body('combos') combos: Array<{ comboId: string; quantity: number }>,
+    @Body('orderId') orderId?: string,
     @Req() req?: any,
   ) {
     assertInternalOrAdmin(req);
-    return this.discountService.rollbackComboPurchases(combos || []);
+    return this.discountService.rollbackComboPurchases(combos || [], orderId);
   }
 
   // ==================== SPIN WHEEL ====================

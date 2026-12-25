@@ -8,7 +8,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, IsNull, LessThanOrEqual, MoreThanOrEqual, DataSource } from 'typeorm';
+import { Repository, IsNull, LessThanOrEqual, MoreThanOrEqual, DataSource, EntityManager } from 'typeorm';
 import axios from 'axios';
 import { randomBytes, randomInt } from 'crypto';
 import { Voucher, DiscountType, VoucherScope } from './entities/voucher.entity';
@@ -32,6 +32,7 @@ import { CreateComboDto } from './dto/create-combo.dto';
 import { UpdateComboDto } from './dto/update-combo.dto';
 import { SpinHistory } from './entities/spin-history.entity';
 import { FlashSalePurchase, FlashSalePurchaseStatus } from './entities/flash-sale-purchase.entity';
+import { ComboPurchase, ComboPurchaseStatus } from './entities/combo-purchase.entity';
 
 /** Mã trúng Vòng Quay dùng được trong bao nhiêu ngày */
 const SPIN_VOUCHER_VALID_DAYS = 30;
@@ -41,6 +42,16 @@ function assertVoucherOwner(voucher: Voucher, userId?: string) {
   if (voucher.owner_user_id && voucher.owner_user_id !== userId?.trim()) {
     throw new BadRequestException(`Mã giảm giá '${voucher.code}' không thuộc tài khoản của bạn.`);
   }
+}
+
+/** Cộng dồn số suất theo từng combo, xếp theo mã để mọi đơn khoá combo cùng một thứ tự (tránh deadlock) */
+function sumComboQuantities(combos: Array<{ comboId: string; quantity: number }> | undefined): Array<[string, number]> {
+  const merged = new Map<string, number>();
+  for (const c of combos || []) {
+    if (!c?.comboId) continue;
+    merged.set(String(c.comboId), (merged.get(String(c.comboId)) || 0) + Math.max(1, Number(c.quantity) || 1));
+  }
+  return Array.from(merged.entries()).sort(([a], [b]) => a.localeCompare(b));
 }
 
 @Injectable()
@@ -1265,24 +1276,51 @@ export class DiscountService implements OnModuleInit {
     if (dto.is_active !== undefined) campaign.is_active = dto.is_active;
     if (dto.banner_url !== undefined) campaign.banner_url = dto.banner_url;
 
-    if (dto.items && Array.isArray(dto.items)) {
-      // Giữ lại số suất đã bán theo từng sản phẩm để sửa chiến dịch không làm "reset" giới hạn suất
-      const soldByProduct = new Map<string, number>();
-      for (const old of campaign.items || []) {
-        soldByProduct.set(String(old.product_id), Number(old.sold_count) || 0);
+    return this.dataSource.transaction(async (manager) => {
+      if (dto.items && Array.isArray(dto.items)) {
+        campaign.items = await this.syncFlashSaleItems(manager, id, dto.items);
+      } else {
+        // Không gửi món thì không ghi lại món: sold_count đọc lúc đầu có thể đã cũ
+        delete (campaign as Partial<FlashSaleCampaign>).items;
       }
-      if (campaign.items && campaign.items.length > 0) {
-        await this.itemRepo.remove(campaign.items);
-      }
-      campaign.items = dto.items.map((i) =>
-        this.itemRepo.create({
-          ...this.buildFlashSaleItemPricing(i),
-          sold_count: soldByProduct.get(String(i.product_id)) || 0,
-        }),
-      );
-    }
+      await manager.save(FlashSaleCampaign, campaign);
+      return manager.findOneOrFail(FlashSaleCampaign, { where: { id }, relations: ['items'] });
+    });
+  }
 
-    return this.campaignRepo.save(campaign);
+  /**
+   * Cập nhật món của ca tại chỗ, giữ nguyên id: lịch sử mua (flash_sale_purchases) trỏ theo id món, tạo lại món
+   * thì khách được mua thêm từ đầu và huỷ đơn cũ không trả được suất. Khoá dòng để không ghi đè suất vừa bán.
+   */
+  private async syncFlashSaleItems(
+    manager: EntityManager,
+    campaignId: string,
+    inputs: NonNullable<UpdateFlashSaleDto['items']>,
+  ): Promise<FlashSaleItem[]> {
+    const current = await manager
+      .createQueryBuilder(FlashSaleItem, 'i')
+      .setLock('pessimistic_write')
+      .where('i.campaign_id = :campaignId', { campaignId })
+      .orderBy('i.id', 'ASC')
+      .getMany();
+    const currentByProduct = new Map(current.map((item) => [String(item.product_id), item]));
+
+    const items = inputs.map((input) => {
+      const pricing = this.buildFlashSaleItemPricing(input);
+      const existing = currentByProduct.get(String(input.product_id));
+      if (!existing) return this.itemRepo.create({ ...pricing, campaign_id: campaignId, sold_count: 0 });
+      currentByProduct.delete(String(input.product_id));
+      if (Number(pricing.quantity_limit) < Number(existing.sold_count)) {
+        throw new BadRequestException(
+          `Số suất mở bán của "${existing.product_name}" không được nhỏ hơn số suất đã bán (${existing.sold_count}).`,
+        );
+      }
+      return Object.assign(existing, pricing);
+    });
+
+    const removed = Array.from(currentByProduct.values());
+    if (removed.length > 0) await manager.remove(FlashSaleItem, removed);
+    return manager.save(FlashSaleItem, items);
   }
 
   async toggleFlashSale(id: string) {
@@ -1438,13 +1476,13 @@ export class DiscountService implements OnModuleInit {
       return { status: current.status, campaignId: current.campaign?.id || null, items: [] };
     }
     const items = current.items || [];
-    const boughtByItem = new Map<string, number>();
+    const boughtByProduct = new Map<string, number>();
     if (userId) {
       const rows = await this.dataSource.getRepository(FlashSalePurchase).find({
         where: { user_id: String(userId), campaign_id: current.campaign.id, status: FlashSalePurchaseStatus.RESERVED },
       });
       for (const r of rows) {
-        boughtByItem.set(r.flash_sale_item_id, (boughtByItem.get(r.flash_sale_item_id) || 0) + Number(r.quantity));
+        boughtByProduct.set(r.product_id, (boughtByProduct.get(r.product_id) || 0) + Number(r.quantity));
       }
     }
     return {
@@ -1452,7 +1490,7 @@ export class DiscountService implements OnModuleInit {
       campaignId: current.campaign.id,
       items: items.map((it) => {
         const remaining = Math.max(0, Number(it.quantity_limit) - Number(it.sold_count || 0));
-        const bought = boughtByItem.get(it.id) || 0;
+        const bought = boughtByProduct.get(String(it.product_id)) || 0;
         const userRemaining = Math.max(0, Number(it.max_per_user) - bought);
         return {
           productId: String(it.product_id),
@@ -1534,9 +1572,11 @@ export class DiscountService implements OnModuleInit {
             .createQueryBuilder(FlashSalePurchase, 'p')
             .setLock('pessimistic_write')
             .select('COALESCE(SUM(p.quantity), 0)', 'total')
-            .where('p.user_id = :userId AND p.flash_sale_item_id = :itemId AND p.status = :status', {
+            // Tính theo món trong ca chứ không theo id dòng: món bị gỡ rồi thêm lại vẫn giữ giới hạn mỗi khách
+            .where('p.user_id = :userId AND p.campaign_id = :campaignId AND p.product_id = :productId AND p.status = :status', {
               userId: String(userId),
-              itemId: item.id,
+              campaignId,
+              productId: t.pid,
               status: FlashSalePurchaseStatus.RESERVED,
             })
             .getRawOne();
@@ -1546,8 +1586,7 @@ export class DiscountService implements OnModuleInit {
         const saleQuantity = Math.min(t.qty, remaining, userRemaining);
         if (saleQuantity <= 0) continue;
 
-        item.sold_count = Number(item.sold_count || 0) + saleQuantity;
-        await manager.save(FlashSaleItem, item);
+        await manager.update(FlashSaleItem, item.id, { sold_count: Number(item.sold_count || 0) + saleQuantity });
         await manager.save(
           FlashSalePurchase,
           manager.create(FlashSalePurchase, {
@@ -1587,8 +1626,9 @@ export class DiscountService implements OnModuleInit {
           .where('i.id = :id', { id: row.flash_sale_item_id })
           .getOne();
         if (item) {
-          item.sold_count = Math.max(0, Number(item.sold_count || 0) - Number(row.quantity));
-          await manager.save(FlashSaleItem, item);
+          await manager.update(FlashSaleItem, item.id, {
+            sold_count: Math.max(0, Number(item.sold_count || 0) - Number(row.quantity)),
+          });
         }
         row.status = FlashSalePurchaseStatus.RELEASED;
         await manager.save(FlashSalePurchase, row);
@@ -1996,20 +2036,14 @@ export class DiscountService implements OnModuleInit {
    * thì chỉ một người giữ được. Tất cả hoặc không: một combo hết suất thì không giữ combo nào.
    * Huỷ đơn / rollback dùng rollbackComboPurchases.
    */
-  async claimComboPurchases(combos: Array<{ comboId: string; quantity: number }>) {
-    const merged = new Map<string, number>();
-    for (const c of combos || []) {
-      if (!c?.comboId) continue;
-      merged.set(String(c.comboId), (merged.get(String(c.comboId)) || 0) + Math.max(1, Number(c.quantity) || 1));
-    }
-    if (merged.size === 0) return { success: true, claimed: [] };
-    // Khoá theo thứ tự id cố định để hai đơn khoá nhiều combo không bị deadlock
-    const ids = Array.from(merged.keys()).sort();
+  async claimComboPurchases(combos: Array<{ comboId: string; quantity: number }>, orderId?: string) {
+    const requested = sumComboQuantities(combos);
+    if (requested.length === 0) return { success: true, claimed: [] };
 
     return this.dataSource.transaction(async (manager) => {
       const now = new Date();
       const claimed: Array<{ comboId: string; quantity: number; soldCount: number }> = [];
-      for (const id of ids) {
+      for (const [id, qty] of requested) {
         const combo = await manager
           .getRepository(Combo)
           .createQueryBuilder('c')
@@ -2024,7 +2058,6 @@ export class DiscountService implements OnModuleInit {
         if (combo.end_date && new Date(combo.end_date) < now) {
           throw new BadRequestException(`Combo "${combo.name}" đã hết hạn áp dụng`);
         }
-        const qty = merged.get(id)!;
         const sold = Number(combo.sold_count) || 0;
         if (combo.max_quantity !== null && combo.max_quantity !== undefined) {
           const remaining = Number(combo.max_quantity) - sold;
@@ -2037,7 +2070,11 @@ export class DiscountService implements OnModuleInit {
           }
         }
         combo.sold_count = sold + qty;
-        await manager.save(combo);
+        // Ghi bằng UPDATE: save() so với bản đọc lúc đầu transaction (đã cũ) nên có thể bỏ qua thay đổi
+        await manager.update(Combo, id, { sold_count: combo.sold_count });
+        if (orderId) {
+          await manager.getRepository(ComboPurchase).insert({ order_id: orderId, combo_id: id, quantity: qty });
+        }
         claimed.push({ comboId: id, quantity: qty, soldCount: combo.sold_count });
       }
       return { success: true, claimed };
@@ -2057,17 +2094,48 @@ export class DiscountService implements OnModuleInit {
     return { success: true, updated: updatedCount };
   }
 
-  async rollbackComboPurchases(combos: Array<{ comboId: string; quantity: number }>) {
-    let rolledBackCount = 0;
-    for (const entry of combos) {
-      const combo = await this.comboRepo.findOne({ where: { id: entry.comboId } });
-      if (!combo) continue;
-      const qty = Math.max(1, Number(entry.quantity) || 1);
-      combo.sold_count = Math.max(0, (Number(combo.sold_count) || 0) - qty);
-      await this.comboRepo.save(combo);
-      rolledBackCount++;
-    }
-    return { success: true, rolledBack: rolledBackCount };
+  /**
+   * Trả suất combo của một đơn. Khoá dòng combo như lúc giữ suất nên không ghi đè lượt đặt đang chạy song song.
+   * Có orderId thì chỉ trả đúng phần đơn đó đang giữ và chỉ một lần. `combos` dùng cho đơn đặt trước khi có
+   * bảng combo_purchases.
+   */
+  async rollbackComboPurchases(combos: Array<{ comboId: string; quantity: number }>, orderId?: string) {
+    return this.dataSource.transaction(async (manager) => {
+      const held = orderId ? await manager.getRepository(ComboPurchase).find({ where: { order_id: orderId } }) : [];
+      const toRelease = sumComboQuantities(
+        held.length > 0 ? held.map((p) => ({ comboId: p.combo_id, quantity: p.quantity })) : combos,
+      );
+
+      let rolledBack = 0;
+      for (const [id, qty] of toRelease) {
+        const combo = await manager
+          .getRepository(Combo)
+          .createQueryBuilder('c')
+          .setLock('pessimistic_write')
+          .where('c.id = :id', { id })
+          .getOne();
+
+        if (held.length > 0) {
+          const released = await manager
+            .getRepository(ComboPurchase)
+            .update(
+              { order_id: orderId, combo_id: id, status: ComboPurchaseStatus.RESERVED },
+              { status: ComboPurchaseStatus.RELEASED },
+            );
+          if (!released.affected) continue;
+        } else if (orderId) {
+          // Khoá duy nhất (order_id, combo_id) chặn hai lệnh trả suất chạy cùng lúc
+          await manager
+            .getRepository(ComboPurchase)
+            .insert({ order_id: orderId, combo_id: id, quantity: qty, status: ComboPurchaseStatus.RELEASED });
+        }
+
+        if (!combo) continue;
+        await manager.update(Combo, id, { sold_count: Math.max(0, (Number(combo.sold_count) || 0) - qty) });
+        rolledBack++;
+      }
+      return { success: true, rolledBack };
+    });
   }
 
   // ==================== SPIN WHEEL API ====================
