@@ -11,6 +11,9 @@ import { SpinHistory } from './entities/spin-history.entity';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import axios from 'axios';
 import { DataSource } from 'typeorm';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { UpdateVoucherDto } from './dto/update-voucher.dto';
 import { BadRequestException, NotFoundException, ConflictException, ForbiddenException } from '@nestjs/common';
 
 describe('DiscountService & DiscountController Unit Tests', () => {
@@ -76,6 +79,9 @@ describe('DiscountService & DiscountController Unit Tests', () => {
       return newV;
     }),
     create: jest.fn((dto: any) => ({ ...dto, id: `v-${Date.now()}`, used_count: 0, is_active: true })),
+    update: jest.fn(async (id: string, patch: any) => {
+      mockVouchers = mockVouchers.map((v) => (v.id === id ? { ...v, ...patch } : v));
+    }),
     delete: jest.fn(async (id: string) => {
       mockVouchers = mockVouchers.filter((v) => v.id !== id);
       return { affected: 1 };
@@ -219,6 +225,7 @@ describe('DiscountService & DiscountController Unit Tests', () => {
       if (result.voucherCode) {
         expect(result.voucherCode).toMatch(/-[0-9A-F]{8}$/);
         expect(saved[1]).toMatchObject({ code: result.voucherCode, owner_user_id: 'u1', usage_limit: 1 });
+        if (saved[1].discount_type === DiscountType.PERCENTAGE) expect(saved[1].max_discount_amount).toBe(20000);
       }
     });
   });
@@ -613,6 +620,35 @@ describe('DiscountService & DiscountController Unit Tests', () => {
     it('Không cho bật lại voucher đã hết lượt dùng', async () => {
       mockVouchers = [createMockVoucher({ usage_limit: 5, used_count: 5 })];
       await expect(service.toggleVoucher('v-uuid-001')).rejects.toThrow('hết lượt dùng');
+    });
+
+    it('Voucher theo % làm tròn xuống đồng, không ra số lẻ', async () => {
+      mockVouchers = [
+        createMockVoucher({ discount_type: DiscountType.PERCENTAGE, discount_value: 7, max_discount_amount: 50000, min_order_value: 0 }),
+      ];
+      const res = await service.validateVoucher(mockVouchers[0].code, 33333);
+      expect(res).toMatchObject({ discountAmount: 2333, finalAmount: 31000 });
+    });
+
+    it('Mã freeship: báo lỗi khi đơn đã miễn phí giao hàng, không tạo được với kiểu %', async () => {
+      mockVouchers = [createMockVoucher({ is_freeship: true, min_order_value: 0 })];
+      const { code } = mockVouchers[0];
+      await expect(service.validateVoucher(code, 200000, undefined, 0)).rejects.toThrow('đã được miễn phí giao hàng');
+      expect((await service.validateVoucher(code, 50000, undefined, 5000)).discountAmount).toBe(5000);
+      await expect(
+        service.updateVoucher('v-uuid-001', { discount_type: DiscountType.PERCENTAGE, discount_value: 100 }),
+      ).rejects.toThrow('không dùng kiểu phần trăm');
+    });
+
+    it('Sửa voucher: giá trị quá giới hạn hoặc null bị chặn ở bước kiểm tra dữ liệu, mô tả thì xoá được', async () => {
+      const failed = async (body: object) =>
+        (await validate(plainToInstance(UpdateVoucherDto, body))).map((e) => e.property);
+      expect(await failed({ description: 'a'.repeat(256) })).toEqual(['description']);
+      expect(await failed({ usage_limit: 1.5, min_order_value: 1e9 })).toEqual(['min_order_value', 'usage_limit']);
+      expect((await failed({ code: null, min_order_value: null, start_date: null, is_freeship: null })).sort()).toEqual(
+        ['code', 'is_freeship', 'min_order_value', 'start_date'],
+      );
+      expect(await failed({ description: null, max_discount_amount: null })).toEqual([]);
     });
 
     it('Sửa voucher chưa dùng: đổi được mức giảm và thời gian', async () => {

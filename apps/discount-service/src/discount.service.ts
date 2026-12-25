@@ -35,6 +35,10 @@ import { FlashSalePurchase, FlashSalePurchaseStatus } from './entities/flash-sal
 
 /** Mã trúng Vòng Quay dùng được trong bao nhiêu ngày */
 const SPIN_VOUCHER_VALID_DAYS = 30;
+/** Mức giảm tối đa của giải "Giảm 15% Nước", để đơn lớn không được giảm không giới hạn */
+const SPIN_PERCENT_MAX_DISCOUNT = 20_000;
+/** Giải Freeship: trả hết phí giao hàng, tối đa mức này (validateVoucher tự giới hạn theo phí ship của đơn) */
+const SPIN_FREESHIP_MAX = 30_000;
 
 /** Mã có chủ: chỉ tài khoản được cấp mới dùng được */
 function assertVoucherOwner(voucher: Voucher, userId?: string) {
@@ -459,6 +463,12 @@ export class DiscountService implements OnModuleInit {
       );
     }
 
+    if (voucher.is_freeship && Number(shippingFee) <= 0) {
+      throw new BadRequestException(
+        `Đơn hàng đã được miễn phí giao hàng nên không cần dùng mã giảm giá '${normalizedCode}'.`,
+      );
+    }
+
     const eligibleAmount = getEligibleAmount(voucher, orderValue, await this.withCategories(voucher, items));
     assertHasEligibleItems(voucher, eligibleAmount);
 
@@ -484,7 +494,8 @@ export class DiscountService implements OnModuleInit {
     } else if (voucher.discount_type === DiscountType.FIXED_AMOUNT) {
       discountAmount = Number(voucher.discount_value);
     } else if (voucher.discount_type === DiscountType.PERCENTAGE) {
-      discountAmount = (eligibleAmount * Number(voucher.discount_value)) / 100;
+      // Tiền Việt không có số lẻ: làm tròn xuống đồng
+      discountAmount = Math.floor((eligibleAmount * Number(voucher.discount_value)) / 100);
       if (voucher.max_discount_amount) {
         discountAmount = Math.min(discountAmount, Number(voucher.max_discount_amount));
       }
@@ -685,6 +696,7 @@ export class DiscountService implements OnModuleInit {
    * - Tiền mặt: mức giảm ≥ 1.000đ và không lớn hơn đơn tối thiểu
    * - Phần trăm: 1–100% và phải có mức giảm tối đa ≥ 1.000đ
    * - Đơn tối thiểu = 0đ hoặc ≥ 1.000đ
+   * - Mã freeship: mức giảm là số tiền phí giao hàng, không dùng kiểu phần trăm
    * - Lượt dùng mỗi khách ≤ tổng lượt dùng
    */
   private assertVoucherRules(v: {
@@ -695,10 +707,14 @@ export class DiscountService implements OnModuleInit {
     max_discount_amount?: number | null;
     usage_limit?: number | null;
     max_usage_per_user?: number | null;
+    is_freeship?: boolean | null;
   }) {
     const fmt = (n: number) => `${new Intl.NumberFormat('vi-VN').format(n)}đ`;
     if (!/^[A-Z0-9_-]{3,20}$/.test(v.code)) {
       throw new BadRequestException('Mã voucher phải từ 3 đến 20 ký tự, chỉ gồm chữ in hoa không dấu, số, "-" hoặc "_".');
+    }
+    if (v.is_freeship && v.discount_type === DiscountType.PERCENTAGE) {
+      throw new BadRequestException('Mã freeship phải giảm theo số tiền, không dùng kiểu phần trăm.');
     }
     const value = Number(v.discount_value);
     const minOrder = Number(v.min_order_value || 0);
@@ -820,7 +836,9 @@ export class DiscountService implements OnModuleInit {
       throw new BadRequestException('Voucher đã hết lượt dùng, không thể bật lại. Hãy tăng tổng lượt dùng trước.');
     }
     voucher.is_active = !voucher.is_active;
-    return this.voucherRepo.save(voucher);
+    // Chỉ ghi cờ bật/tắt: ghi cả dòng sẽ đè số lượt dùng vừa tăng khi khách đặt đơn cùng lúc
+    await this.voucherRepo.update(id, { is_active: voucher.is_active });
+    return voucher;
   }
 
   async updateVoucher(id: string, dto: UpdateVoucherDto) {
@@ -882,7 +900,9 @@ export class DiscountService implements OnModuleInit {
       merged,
       this.normalizeVoucherConditions(merged, new Date(merged.start_date), new Date(merged.end_date)),
     );
-    return this.voucherRepo.save(merged);
+    // Bỏ số lượt dùng và cờ bật/tắt khỏi lần ghi này để không đè lượt khách vừa dùng trong lúc admin sửa
+    const saved = await this.voucherRepo.save({ ...merged, used_count: undefined, is_active: undefined });
+    return { ...merged, ...saved, used_count: voucher.used_count, is_active: voucher.is_active };
   }
 
   async deleteVoucher(id: string) {
@@ -2141,7 +2161,9 @@ export class DiscountService implements OnModuleInit {
               code: voucherCode,
               description: `Phần thưởng Vòng Quay May Mắn: ${chosen.label}`,
               discount_type: chosen.code === 'DRINK15' ? DiscountType.PERCENTAGE : DiscountType.FIXED_AMOUNT,
-              discount_value: chosen.code === 'CSM20KSPECIAL' ? 20000 : chosen.code === 'DRINK15' ? 15 : 10000,
+              discount_value:
+                { CSM20KSPECIAL: 20000, DRINK15: 15, FREESHIP99: SPIN_FREESHIP_MAX }[chosen.code as string] ?? 10000,
+              max_discount_amount: chosen.code === 'DRINK15' ? SPIN_PERCENT_MAX_DISCOUNT : undefined,
               min_order_value: 50000,
               usage_limit: 1,
               max_usage_per_user: 1,

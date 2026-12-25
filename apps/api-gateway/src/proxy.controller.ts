@@ -31,6 +31,20 @@ const SERVICE_MAP: Record<string, string> = {
 /** Chờ service con tối đa 60 giây (dài hơn Saga đặt hàng) rồi trả lỗi thay vì treo kết nối */
 const PROXY_TIMEOUT_MS = 60_000;
 
+/**
+ * Đường dẫn công khai nhưng kết quả phụ thuộc người gọi (mã riêng, lượt dùng mỗi khách, lượt quay, danh sách của admin).
+ * Token hết hạn ở đây phải trả 401 để FE làm mới phiên, không được âm thầm coi là khách vãng lai.
+ */
+export function isIdentityAwareEndpoint(pathUrl: string, query: Record<string, unknown> = {}): boolean {
+  const normPath = '/' + pathUrl.replace(/^\/?(api\/v1\/)?/, '').replace(/^discounts\//, '');
+  return (
+    query.all === 'true' ||
+    normPath.startsWith('/vouchers') ||
+    normPath.startsWith('/spin-wheel') ||
+    normPath.startsWith('/flash-sales/current/quota')
+  );
+}
+
 export function isPublicEndpoint(method: string, pathUrl: string): boolean {
   const normPath = '/' + pathUrl.replace(/^\/?(api\/v1\/)?/, '');
   const m = method.toUpperCase();
@@ -349,7 +363,7 @@ export class ProxyController {
         headers['x-user-role'] = payload.role || 'CUSTOMER';
         headers['x-branch-id'] = payload.branch_id || '';
       } catch (err: any) {
-        if (!isPublic) {
+        if (!isPublic || isIdentityAwareEndpoint(req.path, req.query)) {
           return res.status(HttpStatus.UNAUTHORIZED).json({
             statusCode: HttpStatus.UNAUTHORIZED,
             message: 'Token xác thực không hợp lệ, không đúng loại hoặc đã hết hạn',

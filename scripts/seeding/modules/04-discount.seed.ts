@@ -468,7 +468,7 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
       { id: 'prize-10k', label: 'Voucher 10K', code: 'CSM10K', value: 10000 },
       { id: 'prize-topping', label: 'Free Topping', code: 'TOPPINGFREE', value: 10000 },
       { id: 'prize-drink15', label: 'Giảm 15% Nước', code: 'DRINK15', value: 15 },
-      { id: 'prize-freeship', label: 'Freeship Đơn', code: 'FREESHIP99', value: 10000 },
+      { id: 'prize-freeship', label: 'Freeship Đơn', code: 'FREESHIP99', value: 30000 },
       { id: 'prize-20k', label: 'Voucher 20K', code: 'CSM20KSPECIAL', value: 20000 },
       { id: 'prize-luck', label: 'Chúc May Mắn', code: null, value: 0 },
     ];
@@ -499,6 +499,7 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
           description: `Phần thưởng Vòng Quay May Mắn: ${prize.label}`,
           discount_type: prize.code === 'DRINK15' ? DiscountType.PERCENTAGE : DiscountType.FIXED_AMOUNT,
           discount_value: prize.value,
+          max_discount_amount: prize.code === 'DRINK15' ? 20000 : null,
           min_order_value: 50000,
           usage_limit: 1,
           max_usage_per_user: 1,

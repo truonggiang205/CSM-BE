@@ -1,6 +1,10 @@
-import { IsNotEmpty, IsString, IsEnum, IsNumber, Min, Max, MaxLength, IsOptional, IsDateString, IsBoolean, IsInt } from 'class-validator';
+import { applyDecorators } from '@nestjs/common';
+import { ValidateIf, IsNotEmpty, IsString, IsEnum, IsNumber, Min, Max, MaxLength, IsOptional, IsDateString, IsBoolean, IsInt } from 'class-validator';
 import { DiscountType } from '../entities/voucher.entity';
 import { VoucherConditionsDto } from './voucher-conditions.dto';
+
+/** Được bỏ trống nhưng không nhận null, vì cột trong database bắt buộc có giá trị (IsOptional cho null đi qua) */
+export const OptionalNotNull = () => applyDecorators(ValidateIf((_, value) => value !== undefined));
 
 export class CreateVoucherDto extends VoucherConditionsDto {
   @IsString()
@@ -24,7 +28,7 @@ export class CreateVoucherDto extends VoucherConditionsDto {
   @IsNumber({}, { message: 'Đơn tối thiểu phải là số' })
   @Min(0, { message: 'Đơn tối thiểu không được âm' })
   @Max(99_999_999, { message: 'Đơn tối thiểu không vượt quá 99.999.999đ' })
-  @IsOptional()
+  @OptionalNotNull()
   min_order_value?: number;
 
   @IsNumber({}, { message: 'Giảm tối đa phải là số' })
@@ -36,16 +40,16 @@ export class CreateVoucherDto extends VoucherConditionsDto {
   @IsInt({ message: 'Tổng lượt dùng phải là số nguyên' })
   @Min(1, { message: 'Tổng lượt dùng phải từ 1 trở lên' })
   @Max(1_000_000, { message: 'Tổng lượt dùng tối đa 1.000.000' })
-  @IsOptional()
+  @OptionalNotNull()
   usage_limit?: number;
 
   @IsInt({ message: 'Lượt dùng mỗi khách phải là số nguyên' })
   @Min(1, { message: 'Lượt dùng mỗi khách phải từ 1 trở lên' })
   @Max(100, { message: 'Lượt dùng mỗi khách tối đa 100' })
-  @IsOptional()
+  @OptionalNotNull()
   max_usage_per_user?: number;
 
-  @IsOptional()
+  @OptionalNotNull()
   @IsBoolean()
   is_freeship?: boolean;
 

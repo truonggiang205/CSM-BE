@@ -56,6 +56,28 @@ describe('Khuyến mãi trên MySQL thật', () => {
     expect((await dataSource.getRepository(Voucher).findOneByOrFail({ code: 'LIMIT5' })).used_count).toBe(5);
   });
 
+  it('admin sửa và bật/tắt voucher trong lúc khách đặt đơn thì số lượt dùng vẫn đúng', async () => {
+    const vouchers = dataSource.getRepository(Voucher);
+    const { id } = await vouchers.save({
+      code: 'BUSY',
+      discount_type: DiscountType.FIXED_AMOUNT,
+      discount_value: 1000,
+      usage_limit: 1000,
+      start_date: new Date(Date.now() - 86_400_000),
+      end_date: new Date(Date.now() + 86_400_000),
+    });
+    const results = await Promise.all(
+      Array.from({ length: 40 }, (_, i) => [
+        outcome(service.claimVoucher('BUSY', `u${i}`, `busy-${i}`)),
+        outcome(service.updateVoucher(id, { description: `Lần ${i}` })).then(() => 'admin'),
+        ...(i % 4 === 0 ? [outcome(service.toggleVoucher(id)).then(() => 'admin')] : []),
+      ]).flat(),
+    );
+    const claimed = results.filter((r) => r === 'ok').length;
+    expect(claimed).toBeGreaterThan(0);
+    expect((await vouchers.findOneByOrFail({ id })).used_count).toBe(claimed);
+  });
+
   it('voucher theo nhóm sản phẩm và khung giờ lưu đủ điều kiện, đọc lại tính đúng phần được giảm', async () => {
     await service.createVoucher({
       code: 'DOUONG10',
