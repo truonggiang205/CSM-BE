@@ -6,6 +6,8 @@ interface TableSpec {
   dsKey: keyof AllDataSources;
   dbName: string;
   table: string;
+  /** Cột được phép trống ở mọi dòng của dữ liệu mẫu. */
+  optionalColumns?: string[];
 }
 
 const SEEDED_TABLES: TableSpec[] = [
@@ -32,7 +34,7 @@ const SEEDED_TABLES: TableSpec[] = [
   { dsKey: 'order', dbName: 'csm_order', table: 'outbox_events' },
   { dsKey: 'discount', dbName: 'csm_discount', table: 'vouchers' },
   { dsKey: 'discount', dbName: 'csm_discount', table: 'voucher_usages' },
-  { dsKey: 'discount', dbName: 'csm_discount', table: 'combos' },
+  { dsKey: 'discount', dbName: 'csm_discount', table: 'combos', optionalColumns: ['image_url'] /* trống = web ghép ảnh từng món */ },
   { dsKey: 'discount', dbName: 'csm_discount', table: 'combo_items' },
   { dsKey: 'discount', dbName: 'csm_discount', table: 'flash_sale_campaigns' },
   { dsKey: 'discount', dbName: 'csm_discount', table: 'flash_sale_items' },
@@ -97,7 +99,7 @@ async function verifySeed() {
         const [{ nonNull }] = await conn.query(
           `SELECT COUNT(\`${col.COLUMN_NAME}\`) AS nonNull FROM \`${spec.table}\``,
         );
-        if (Number(nonNull) > 0) populatedCols++;
+        if (Number(nonNull) > 0 || spec.optionalColumns?.includes(col.COLUMN_NAME)) populatedCols++;
         if (col.IS_NULLABLE === 'YES') {
           nullableTotal++;
           if (Number(nonNull) < count) nullableWithNull++;
