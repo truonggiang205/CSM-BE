@@ -55,18 +55,10 @@ export function assertWithinDailyWindow(v: Voucher, now: Date = new Date()): voi
   }
 }
 
-/**
- * Phần tiền trong đơn được tính giảm giá.
- * Voucher toàn đơn: cả đơn. Voucher theo sản phẩm / nhóm: chỉ các món lẻ thuộc phạm vi, không gồm combo.
- */
-export function getEligibleAmount(v: Voucher, orderValue: number, items: VoucherOrderItem[]): number {
-  if (!v.scope || v.scope === VoucherScope.ALL) return orderValue;
-  const targetIds = new Set((v.scope_targets || []).map((t) => t.id));
-  const eligible = items.reduce((sum, item) => {
-    const key = v.scope === VoucherScope.PRODUCT ? item.productId : item.categoryId;
-    return key && targetIds.has(String(key)) ? sum + Number(item.amount) : sum;
-  }, 0);
-  return Math.min(eligible, orderValue);
+/** Món lẻ có thuộc phạm vi của voucher theo sản phẩm / nhóm sản phẩm không */
+export function isEligibleItem(v: Voucher, item: VoucherOrderItem): boolean {
+  const key = v.scope === VoucherScope.PRODUCT ? item.productId : item.categoryId;
+  return Boolean(key) && (v.scope_targets || []).some((t) => t.id === String(key));
 }
 
 export function assertHasEligibleItems(v: Voucher, eligibleAmount: number): void {

@@ -1,5 +1,5 @@
 import { CashRemittance } from '../../../apps/order-service/src/entities/cash-remittance.entity';
-import { Order, OrderStatus } from '../../../apps/order-service/src/entities/order.entity';
+import { AppliedVoucher, Order, OrderStatus } from '../../../apps/order-service/src/entities/order.entity';
 import { OrderItem } from '../../../apps/order-service/src/entities/order-item.entity';
 import { OrderReview } from '../../../apps/order-service/src/entities/order-review.entity';
 import { ProductReview } from '../../../apps/order-service/src/entities/product-review.entity';
@@ -9,7 +9,7 @@ import { VoucherUsage, UsageStatus } from '../../../apps/discount-service/src/en
 import { FlashSalePurchase, FlashSalePurchaseStatus } from '../../../apps/discount-service/src/entities/flash-sale-purchase.entity';
 import { StockTransaction, TransactionType } from '../../../apps/inventory-service/src/entities/stock-transaction.entity';
 import { Payment, PaymentStatus } from '../../../apps/payment-service/src/entities/payment.entity';
-import { Voucher } from '../../../apps/discount-service/src/entities/voucher.entity';
+import { Voucher, VoucherScope } from '../../../apps/discount-service/src/entities/voucher.entity';
 import { MEDIA, seedUuid } from '../config';
 import {
   chunkArray,
@@ -51,14 +51,17 @@ function computeDiscount(voucher: Voucher, subtotal: number, shippingFee: number
   const value = Number(voucher.discount_value);
   if (voucher.is_freeship) return Math.min(value, shippingFee);
   if (voucher.discount_type === 'FIXED_AMOUNT') return Math.min(value, subtotal);
-  const percent = Math.round((subtotal * value) / 100);
+  const percent = Math.floor((subtotal * value) / 100);
   return Math.min(percent, Number(voucher.max_discount_amount) || percent, subtotal);
 }
 
 export async function seedOrderModule(ctx: SeedContext): Promise<void> {
   const { profile, rng } = ctx;
   const admin = ctx.usersByEmail.get('admin@csm.vn')!;
-  const activeVouchers = Array.from(ctx.vouchersByCode.values()).filter((v) => v.is_active && !v.owner_user_id);
+  const activeVouchers = Array.from(ctx.vouchersByCode.values()).filter(
+    // Mã theo mặt hàng cần tính trên từng món, đơn mẫu chỉ dùng mã toàn đơn và freeship
+    (v) => v.is_active && !v.owner_user_id && (!v.scope || v.scope === VoucherScope.ALL),
+  );
   const todayCampaign = ctx.campaignsByName.get('Giờ Vàng Siêu Hời Hôm Nay');
   const todayFsItems = Array.from(ctx.flashSaleItemsByKey.entries())
     .filter(([k]) => todayCampaign && k.startsWith(`${todayCampaign.name}::`))
@@ -280,7 +283,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
       const shippingFee = subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : BASE_SHIPPING_FEE;
 
       // Áp dụng voucher cho khoảng 1/4 số đơn, chỉ mã còn hiệu lực lúc đặt và còn lượt của khách đó
-      let voucherCode: string | null = null;
+      let appliedVoucher: AppliedVoucher | null = null;
       let discountAmount = 0;
       if (i === 5 || i % 4 === 1) {
         const usable = activeVouchers.filter(
@@ -294,8 +297,8 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         );
         if (usable.length > 0) {
           const v = usable[i % usable.length];
-          voucherCode = v.code;
           discountAmount = computeDiscount(v, subtotal, shippingFee);
+          appliedVoucher = { code: v.code, kind: v.is_freeship ? 'FREESHIP' : 'ORDER', discountAmount };
           const useKey = `${v.id}::${customer.id}`;
           voucherUses.set(useKey, (voucherUses.get(useKey) || 0) + 1);
           voucherUsagesDraft.push({
@@ -398,7 +401,8 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         total_amount: totalAmount,
         payment_method: paymentMethod,
         status,
-        voucher_code: voucherCode,
+        voucher_code: appliedVoucher?.code ?? null,
+        applied_vouchers: appliedVoucher ? [appliedVoucher] : null,
         recipient_name: customer.full_name || 'Khách CSM',
         recipient_phone: customer.phone || '0900000000',
         shipping_address: DELIVERY_ADDRESSES[i % DELIVERY_ADDRESSES.length],

@@ -54,11 +54,12 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
         is_active: true,
       },
       {
-        code: 'FREESHIP100',
-        description: 'Miễn phí vận chuyển lên đến 15.000đ cho đơn từ 100.000đ',
+        // Đơn từ 100.000đ đã được miễn phí ship, nên mức tối thiểu của mã phải thấp hơn thì mã mới dùng được
+        code: 'FREESHIP50',
+        description: 'Giảm phí vận chuyển đến 15.000đ cho đơn từ 50.000đ',
         discount_type: DiscountType.FIXED_AMOUNT,
         discount_value: 15000,
-        min_order_value: 100000,
+        min_order_value: 50000,
         max_discount_amount: 15000,
         usage_limit: 1000,
         max_usage_per_user: 5,
@@ -148,9 +149,12 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
     }
 
     // Mã theo sản phẩm, theo nhóm sản phẩm và theo khung giờ trong ngày
-    const drinks = ['Đồ uống & Giải khát', 'Nước Ngọt & Nước Khoáng']
-      .map((name) => ctx.categoriesByName.get(name))
-      .filter((c) => c !== undefined);
+    const targetsOf = (...names: string[]) =>
+      names.flatMap((name) => {
+        const category = ctx.categoriesByName.get(name);
+        return category ? [{ id: category.id, name: category.name }] : [];
+      });
+    const drinks = targetsOf('Đồ uống & Giải khát', 'Nước Ngọt & Nước Khoáng');
     const featured = ctx.activeProducts[0];
     const scopedBase = {
       min_order_value: 0,
@@ -174,7 +178,6 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
       });
     }
     if (drinks.length > 0) {
-      const scope_targets = drinks.map((c) => ({ id: c.id, name: c.name }));
       coreVouchers.push(
         {
           ...scopedBase,
@@ -184,7 +187,7 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
           discount_value: 10,
           max_discount_amount: 20000,
           scope: VoucherScope.CATEGORY,
-          scope_targets,
+          scope_targets: drinks,
         },
         {
           ...scopedBase,
@@ -194,11 +197,32 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
           discount_value: 20,
           max_discount_amount: 20000,
           scope: VoucherScope.CATEGORY,
-          scope_targets,
+          scope_targets: drinks,
           daily_start_time: '14:00',
           daily_end_time: '16:00',
         },
       );
+    }
+
+    const byCategory: Array<{ code: string; category: string; value: number; min: number }> = [
+      { code: 'SNACK5K', category: 'Bánh kẹo & Snack', value: 5000, min: 30000 },
+      { code: 'ANNHANH8K', category: 'Mì & Thức ăn nhanh', value: 8000, min: 50000 },
+      { code: 'SUA6K', category: 'Sữa & Sản phẩm từ sữa', value: 6000, min: 40000 },
+      { code: 'TIENICH10K', category: 'Đồ dùng cá nhân & Tiện ích', value: 10000, min: 70000 },
+    ];
+    for (const { code, category, value, min } of byCategory) {
+      const scope_targets = targetsOf(category);
+      if (scope_targets.length === 0) continue;
+      coreVouchers.push({
+        ...scopedBase,
+        code,
+        description: `Giảm ${value.toLocaleString('vi-VN')}đ khi mua từ ${min.toLocaleString('vi-VN')}đ nhóm ${category}`,
+        discount_type: DiscountType.FIXED_AMOUNT,
+        discount_value: value,
+        min_order_value: min,
+        scope: VoucherScope.CATEGORY,
+        scope_targets,
+      });
     }
 
     const existingVouchers = await voucherRepo.find();
@@ -492,6 +516,7 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
       }
       const spunAt = daysFromNow(-daysBack);
       const voucherCode = prize.code ? `${prize.code}-${seedUuid(`spin-code:${key}`).slice(0, 8).toUpperCase()}` : null;
+      const isDrinkPrize = prize.code === 'DRINK15' && drinks.length > 0;
       if (voucherCode) {
         spinVouchers.push({
           id: seedUuid(`voucher:${voucherCode}`),
@@ -500,7 +525,9 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
           discount_type: prize.code === 'DRINK15' ? DiscountType.PERCENTAGE : DiscountType.FIXED_AMOUNT,
           discount_value: prize.value,
           max_discount_amount: prize.code === 'DRINK15' ? 20000 : null,
-          min_order_value: 50000,
+          min_order_value: isDrinkPrize ? 0 : 50000,
+          scope: isDrinkPrize ? VoucherScope.CATEGORY : VoucherScope.ALL,
+          scope_targets: isDrinkPrize ? drinks : null,
           usage_limit: 1,
           max_usage_per_user: 1,
           used_count: 0,

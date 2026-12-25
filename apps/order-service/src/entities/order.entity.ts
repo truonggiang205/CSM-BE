@@ -10,6 +10,13 @@ export enum OrderStatus {
   CANCELLED = 'CANCELLED',
 }
 
+export interface AppliedVoucher {
+  code: string;
+  /** ITEM: theo mặt hàng, ORDER: toàn đơn, FREESHIP: phí giao hàng */
+  kind: 'ITEM' | 'ORDER' | 'FREESHIP';
+  discountAmount: number;
+}
+
 @Entity('orders')
 @Index(['user_id'])
 @Index(['branch_id'])
@@ -51,8 +58,13 @@ export class Order {
   @Column({ type: 'decimal', precision: 10, scale: 2, default: 0 })
   discount_amount?: number;
 
-  @Column({ type: 'varchar', length: 50, nullable: true })
+  /** Các mã đã dùng, nối bằng ", " */
+  @Column({ type: 'varchar', length: 255, nullable: true })
   voucher_code?: string | null;
+
+  /** Từng mã đã dùng kèm số tiền giảm; null = không dùng mã, hoặc đơn tạo khi mỗi đơn chỉ có một mã */
+  @Column({ type: 'json', nullable: true })
+  applied_vouchers?: AppliedVoucher[] | null;
 
   // Thông tin giao hàng khách nhập lúc đặt (đơn tạo trước khi có các cột này để trống)
   @Column({ type: 'varchar', length: 100, nullable: true })

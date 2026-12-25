@@ -106,7 +106,7 @@ describe('Tự huỷ đơn online quá hạn thanh toán', () => {
     await controller.expireUnpaidOrders();
 
     const release = mockedAxios.post.mock.calls.find(([url]) => String(url).includes('/vouchers/release'));
-    expect(release![1]).toEqual({ code: 'CSM20K', userId: 'usr-001', orderId: 'ord-exp-2' });
+    expect(release![1]).toEqual({ codes: ['CSM20K'], userId: 'usr-001', orderId: 'ord-exp-2' });
   });
 
   it('Đơn vừa được thanh toán (đã PAID) lúc quét -> bỏ qua, không huỷ, các đơn khác vẫn xử lý', async () => {

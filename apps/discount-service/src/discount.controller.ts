@@ -1,7 +1,7 @@
-import { Controller, Get, Post, Body, Param, Patch, Delete, Query, Req, ForbiddenException } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Patch, Delete, Query, Req, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { requireEnv } from '@csm/config';
 import { DiscountService } from './discount.service';
-import { ValidateVoucherDto } from './dto/validate-voucher.dto';
+import { ValidateVoucherCartDto, ValidateVoucherDto } from './dto/validate-voucher.dto';
 import { CreateVoucherDto } from './dto/create-voucher.dto';
 import { UpdateVoucherDto } from './dto/update-voucher.dto';
 import { CreateFlashSaleDto } from './dto/create-flash-sale.dto';
@@ -28,6 +28,13 @@ function resolveUserId(req: any, clientUserId?: string): string | undefined {
   if (headerUserId) return String(headerUserId);
   const isInternal = req?.headers?.['x-internal-secret'] === getInternalSecret();
   return isInternal && clientUserId ? String(clientUserId) : undefined;
+}
+
+/** Một đơn có thể gồm nhiều mã; body sai kiểu thì báo 400 thay vì lỗi hệ thống */
+function readCodes(codes: unknown): string[] {
+  const valid = Array.isArray(codes) && codes.length > 0 && codes.every((c) => typeof c === 'string' && c.trim() !== '');
+  if (!valid) throw new BadRequestException('Mã voucher không hợp lệ');
+  return codes as string[];
 }
 
 /** Ghi nhận / hoàn lượt mua chỉ dành cho order-service gọi nội bộ (hoặc ADMIN). */
@@ -83,24 +90,38 @@ export class DiscountController {
     );
   }
 
+  @Post(['vouchers/validate-cart', 'discounts/vouchers/validate-cart'])
+  async validateVoucherCart(@Body() dto: ValidateVoucherCartDto, @Req() req?: any) {
+    return this.discountService.validateVoucherCart(
+      dto.codes,
+      dto.orderValue,
+      resolveUserId(req, dto.userId),
+      dto.shippingFee,
+      dto.items,
+    );
+  }
+
   @Post(['vouchers/claim', 'discounts/vouchers/claim'])
   async claimVoucher(
-    @Body('code') code: string,
+    @Body('code') code?: string,
     @Body('userId') userId?: string,
     @Body('orderId') orderId?: string,
     @Req() req?: any,
+    @Body('codes') codes?: string[],
   ) {
     const isInternal = req?.headers?.['x-internal-secret'] === getInternalSecret();
     if (!isInternal && req?.headers?.['x-user-role'] !== 'ADMIN') {
       throw new ForbiddenException('Endpoint chỉ cho phép gọi nội bộ hoặc ADMIN');
     }
-    const result = await this.discountService.claimVoucher(code, userId, orderId);
+    const result = codes
+      ? await this.discountService.claimVouchers(readCodes(codes), userId, orderId)
+      : await this.discountService.claimVoucher(readCodes([code])[0], userId, orderId);
 
     // Chỉ bật hook mô phỏng trễ khi ENABLE_TEST_DELAY === 'true' (mặc định tắt ở production/dev)
     if (process.env.ENABLE_TEST_DELAY === 'true') {
       const delayMs = req?.headers?.['x-simulate-delay-ms']
         ? parseInt(req.headers['x-simulate-delay-ms'], 10)
-        : (code && code.includes('TIMEOUT') ? 5500 : 0);
+        : ((codes ?? [code]).some((c) => c?.includes('TIMEOUT')) ? 5500 : 0);
 
       if (delayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -112,16 +133,19 @@ export class DiscountController {
 
   @Post(['vouchers/release', 'discounts/vouchers/release'])
   async releaseVoucher(
-    @Body('code') code: string,
+    @Body('code') code?: string,
     @Body('userId') userId?: string,
     @Body('orderId') orderId?: string,
     @Req() req?: any,
+    @Body('codes') codes?: string[],
   ) {
     const isInternal = req?.headers?.['x-internal-secret'] === getInternalSecret();
     if (!isInternal && req?.headers?.['x-user-role'] !== 'ADMIN') {
       throw new ForbiddenException('Endpoint chỉ cho phép gọi nội bộ hoặc ADMIN');
     }
-    return this.discountService.releaseVoucher(code, userId, orderId);
+    return codes
+      ? this.discountService.releaseVouchers(readCodes(codes), userId, orderId)
+      : this.discountService.releaseVoucher(readCodes([code])[0], userId, orderId);
   }
 
   @Post(['vouchers', 'discounts/vouchers'])

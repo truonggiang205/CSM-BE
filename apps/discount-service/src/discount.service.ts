@@ -1,4 +1,5 @@
 import {
+  HttpException,
   Injectable,
   OnModuleInit,
   BadRequestException,
@@ -8,17 +9,16 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, IsNull, LessThanOrEqual, MoreThanOrEqual, DataSource } from 'typeorm';
+import { Repository, IsNull, LessThanOrEqual, MoreThanOrEqual, DataSource, EntityManager } from 'typeorm';
 import axios from 'axios';
 import { randomBytes, randomInt } from 'crypto';
-import { Voucher, DiscountType, VoucherScope } from './entities/voucher.entity';
+import { Voucher, DiscountType, VoucherScope, VoucherScopeTarget } from './entities/voucher.entity';
 import {
   VoucherOrderItem,
-  assertHasEligibleItems,
   assertWithinDailyWindow,
-  getEligibleAmount,
   hasUsableDailyWindow,
 } from './voucher-conditions';
+import { RejectedVoucher, VOUCHER_LIMITS, VoucherKind, applyVouchersToCart, getVoucherKind } from './voucher-cart';
 import { VoucherUsage, UsageStatus } from './entities/voucher-usage.entity';
 import { CreateVoucherDto } from './dto/create-voucher.dto';
 import { UpdateVoucherDto } from './dto/update-voucher.dto';
@@ -39,6 +39,7 @@ const SPIN_VOUCHER_VALID_DAYS = 30;
 const SPIN_PERCENT_MAX_DISCOUNT = 20_000;
 /** Giải Freeship: trả hết phí giao hàng, tối đa mức này (validateVoucher tự giới hạn theo phí ship của đơn) */
 const SPIN_FREESHIP_MAX = 30_000;
+const DRINK_CATEGORY_PATTERN = /đồ uống|thức uống|nước (ngọt|khoáng|giải khát|uống|suối|ép)|giải khát|(^|\s)trà(\s|$)|cà phê/i;
 
 /** Mã có chủ: chỉ tài khoản được cấp mới dùng được */
 function assertVoucherOwner(voucher: Voucher, userId?: string) {
@@ -422,6 +423,7 @@ export class DiscountService implements OnModuleInit {
     });
   }
 
+  /** Kiểm tra một mã đứng riêng: có lỗi thì báo lỗi ngay thay vì trả về danh sách mã bị từ chối */
   async validateVoucher(
     code: string,
     orderValue: number,
@@ -429,81 +431,9 @@ export class DiscountService implements OnModuleInit {
     shippingFee: number = 0,
     items: VoucherOrderItem[] = [],
   ) {
-    const normalizedCode = code.trim().toUpperCase();
-    const voucher = await this.voucherRepo.findOne({ where: { code: normalizedCode } });
-
-    if (!voucher) {
-      throw new NotFoundException(`Mã giảm giá '${normalizedCode}' không tồn tại.`);
-    }
-
-    assertVoucherOwner(voucher, userId);
-
-    if (!voucher.is_active) {
-      throw new BadRequestException(`Mã giảm giá '${normalizedCode}' hiện đang tạm khóa.`);
-    }
-
-    const now = new Date();
-    if (now < voucher.start_date) {
-      throw new BadRequestException(`Mã giảm giá '${normalizedCode}' chưa tới ngày áp dụng.`);
-    }
-
-    if (now > voucher.end_date) {
-      throw new BadRequestException(`Mã giảm giá '${normalizedCode}' đã hết hạn.`);
-    }
-
-    assertWithinDailyWindow(voucher, now);
-
-    if (voucher.used_count >= voucher.usage_limit) {
-      throw new BadRequestException(`Mã giảm giá '${normalizedCode}' đã hết lượt sử dụng.`);
-    }
-
-    if (orderValue < Number(voucher.min_order_value)) {
-      throw new BadRequestException(
-        `Đơn hàng chưa đạt giá trị tối thiểu ${Number(voucher.min_order_value).toLocaleString('vi-VN')}đ để sử dụng mã này.`,
-      );
-    }
-
-    if (voucher.is_freeship && Number(shippingFee) <= 0) {
-      throw new BadRequestException(
-        `Đơn hàng đã được miễn phí giao hàng nên không cần dùng mã giảm giá '${normalizedCode}'.`,
-      );
-    }
-
-    const eligibleAmount = getEligibleAmount(voucher, orderValue, await this.withCategories(voucher, items));
-    assertHasEligibleItems(voucher, eligibleAmount);
-
-    if (userId) {
-      const userUsageCount = await this.usageRepo.count({
-        where: {
-          voucher_id: voucher.id,
-          user_id: userId,
-          status: UsageStatus.USED,
-        },
-      });
-
-      if (userUsageCount >= voucher.max_usage_per_user) {
-        throw new BadRequestException(
-          `Bạn đã sử dụng hết lượt cho phép (${voucher.max_usage_per_user} lần) của mã '${normalizedCode}'.`,
-        );
-      }
-    }
-
-    let discountAmount = 0;
-    if (voucher.is_freeship) {
-      discountAmount = Math.min(Number(voucher.discount_value), Number(shippingFee));
-    } else if (voucher.discount_type === DiscountType.FIXED_AMOUNT) {
-      discountAmount = Number(voucher.discount_value);
-    } else if (voucher.discount_type === DiscountType.PERCENTAGE) {
-      // Tiền Việt không có số lẻ: làm tròn xuống đồng
-      discountAmount = Math.floor((eligibleAmount * Number(voucher.discount_value)) / 100);
-      if (voucher.max_discount_amount) {
-        discountAmount = Math.min(discountAmount, Number(voucher.max_discount_amount));
-      }
-    }
-
-    // Giảm tiền hàng không vượt quá phần tiền của các món được áp dụng; freeship đã giới hạn theo phí ship ở trên
-    if (!voucher.is_freeship) discountAmount = Math.min(discountAmount, eligibleAmount);
-    const finalAmount = Math.max(0, orderValue - (voucher.is_freeship ? 0 : discountAmount));
+    const { applied, rejected } = await this.evaluateVouchers([code], orderValue, userId, shippingFee, items);
+    if (rejected.length > 0) throw rejected[0].error;
+    const { voucher, discountAmount } = applied[0];
 
     return {
       valid: true,
@@ -511,7 +441,7 @@ export class DiscountService implements OnModuleInit {
       code: voucher.code,
       isFreeship: voucher.is_freeship,
       discountAmount,
-      finalAmount,
+      finalAmount: Math.max(0, orderValue - (voucher.is_freeship ? 0 : discountAmount)),
       voucher: {
         id: voucher.id,
         code: voucher.code,
@@ -527,9 +457,114 @@ export class DiscountService implements OnModuleInit {
     };
   }
 
+  /**
+   * Tính nhiều mã cho cùng một giỏ. Mã không dùng được nằm trong `rejected` kèm lý do, các mã còn lại vẫn được tính,
+   * để trang đặt hàng báo đúng mã lỗi. order-service chỉ nhận đơn khi `rejected` rỗng.
+   */
+  async validateVoucherCart(
+    codes: string[],
+    orderValue: number,
+    userId?: string,
+    shippingFee: number = 0,
+    items: VoucherOrderItem[] = [],
+  ) {
+    const { applied, rejected } = await this.evaluateVouchers(codes, orderValue, userId, shippingFee, items);
+    const sumOf = (isFreeship: boolean) =>
+      applied
+        .filter((a) => (a.kind === VoucherKind.FREESHIP) === isFreeship)
+        .reduce((sum, a) => sum + a.discountAmount, 0);
+    const goodsDiscount = sumOf(false);
+    const shippingDiscount = sumOf(true);
+
+    return {
+      applied: applied.map(({ voucher, kind, discountAmount }) => ({
+        code: voucher.code,
+        kind,
+        description: voucher.description,
+        discountAmount,
+      })),
+      rejected: rejected.map(({ code, error }) => ({ code, message: error.message })),
+      goodsDiscount,
+      shippingDiscount,
+      discountAmount: goodsDiscount + shippingDiscount,
+      finalAmount: orderValue + Number(shippingFee) - goodsDiscount - shippingDiscount,
+      limits: VOUCHER_LIMITS,
+    };
+  }
+
+  private async evaluateVouchers(
+    codes: string[],
+    orderValue: number,
+    userId: string | undefined,
+    shippingFee: number,
+    items: VoucherOrderItem[],
+  ) {
+    const unusable: RejectedVoucher[] = [];
+    const usable: Voucher[] = [];
+    for (const code of this.normalizeCodes(codes)) {
+      try {
+        usable.push(await this.loadUsableVoucher(code, userId));
+      } catch (error: any) {
+        // Lỗi hệ thống (mất kết nối DB...) không phải là mã không hợp lệ
+        if (!(error instanceof HttpException)) throw error;
+        unusable.push({ code, error });
+      }
+    }
+    const needsCategories = usable.some((v) => v.scope === VoucherScope.CATEGORY);
+    const { applied, rejected } = applyVouchersToCart(usable, {
+      orderValue,
+      shippingFee: Number(shippingFee) || 0,
+      items: needsCategories ? await this.withCategories(items) : items,
+    });
+    return { applied, rejected: [...unusable, ...rejected] };
+  }
+
+  /** Viết hoa, bỏ mã trống và mã lặp */
+  private normalizeCodes(codes: string[]): string[] {
+    return [...new Set(codes.map((c) => c.trim().toUpperCase()).filter(Boolean))];
+  }
+
+  /** Các điều kiện không phụ thuộc giỏ hàng: tồn tại, đúng chủ, đang bật, trong hạn, trong khung giờ, còn lượt */
+  private async loadUsableVoucher(code: string, userId?: string): Promise<Voucher> {
+    const voucher = await this.voucherRepo.findOne({ where: { code } });
+    if (!voucher) {
+      throw new NotFoundException(`Mã giảm giá '${code}' không tồn tại.`);
+    }
+
+    assertVoucherOwner(voucher, userId);
+
+    if (!voucher.is_active) {
+      throw new BadRequestException(`Mã giảm giá '${code}' hiện đang tạm khóa.`);
+    }
+
+    const now = new Date();
+    if (now < voucher.start_date) {
+      throw new BadRequestException(`Mã giảm giá '${code}' chưa tới ngày áp dụng.`);
+    }
+    if (now > voucher.end_date) {
+      throw new BadRequestException(`Mã giảm giá '${code}' đã hết hạn.`);
+    }
+    assertWithinDailyWindow(voucher, now);
+
+    if (voucher.used_count >= voucher.usage_limit) {
+      throw new BadRequestException(`Mã giảm giá '${code}' đã hết lượt sử dụng.`);
+    }
+
+    if (userId) {
+      const userUsageCount = await this.usageRepo.count({
+        where: { voucher_id: voucher.id, user_id: userId, status: UsageStatus.USED },
+      });
+      if (userUsageCount >= voucher.max_usage_per_user) {
+        throw new BadRequestException(
+          `Bạn đã sử dụng hết lượt cho phép (${voucher.max_usage_per_user} lần) của mã '${code}'.`,
+        );
+      }
+    }
+    return voucher;
+  }
+
   /** Voucher theo nhóm: bổ sung nhóm sản phẩm cho các món mà bên gọi chưa gửi kèm */
-  private async withCategories(voucher: Voucher, items: VoucherOrderItem[]): Promise<VoucherOrderItem[]> {
-    if (voucher.scope !== VoucherScope.CATEGORY) return items;
+  private async withCategories(items: VoucherOrderItem[]): Promise<VoucherOrderItem[]> {
     const baseUrl = process.env.PRODUCT_SERVICE_URL || 'http://localhost:3002';
     return Promise.all(
       items.map(async (item) => {
@@ -547,137 +582,151 @@ export class DiscountService implements OnModuleInit {
 
   // Tăng lượt sử dụng khi chốt đơn thành công và ghi nhật ký người dùng (Giao dịch an toàn & Chống Race Condition)
   async claimVoucher(code: string, userId?: string, orderId?: string) {
-    const normalizedCode = code.trim().toUpperCase();
+    return (await this.claimVouchers([code], userId, orderId))[0];
+  }
 
-    return await this.dataSource.transaction(async (manager) => {
-      // 1. Khóa dòng voucher (SELECT FOR UPDATE) ngay từ đầu để serialize giao dịch và chống MVCC phantom snapshot
-      const voucher = await manager
-        .createQueryBuilder(Voucher, 'v')
-        .setLock('pessimistic_write')
-        .where('v.code = :code', { code: normalizedCode })
-        .getOne();
-
-      if (!voucher) {
-        throw new NotFoundException('Voucher không tồn tại');
+  /** Giữ mọi mã của một đơn trong cùng giao dịch: một mã lỗi thì không mã nào bị trừ lượt */
+  async claimVouchers(codes: string[], userId?: string, orderId?: string): Promise<Voucher[]> {
+    // READ COMMITTED: mỗi lần đọc thấy dữ liệu mới nhất, và không khoá khoảng trống trên voucher_usages
+    // khiến hai đơn dùng hai mã khác nhau chờ lẫn nhau. Dòng voucher bị khoá mới là chốt chặn đua lượt.
+    return this.dataSource.transaction('READ COMMITTED', async (manager) => {
+      const claimed: Voucher[] = [];
+      // Khoá theo cùng một thứ tự để hai đơn dùng chung mã không khoá chéo nhau
+      for (const code of this.normalizeCodes(codes).sort()) {
+        claimed.push(await this.claimOne(manager, code, userId, orderId));
       }
-
-      // 2. Kiểm tra tính Idempotent: Nếu orderId này đã claim voucher rồi thì trả về kết quả thành công, không trừ lần 2
-      if (orderId) {
-        const existingUsage = await manager.findOne(VoucherUsage, {
-          where: { order_id: orderId, status: UsageStatus.USED },
-        });
-        if (existingUsage) {
-          return voucher;
-        }
-      }
-
-      assertVoucherOwner(voucher, userId);
-
-      if (!voucher.is_active) {
-        throw new BadRequestException('Voucher hiện đang bị tạm dừng');
-      }
-
-      const now = new Date();
-      if (now < new Date(voucher.start_date) || now > new Date(voucher.end_date)) {
-        throw new BadRequestException('Voucher đã hết hạn hoặc chưa đến ngày áp dụng');
-      }
-      assertWithinDailyWindow(voucher, now);
-
-      // 3. Kiểm tra tổng lượt dùng toàn hệ thống
-      if (voucher.usage_limit && voucher.used_count >= voucher.usage_limit) {
-        throw new BadRequestException('Voucher đã hết số lượt sử dụng trên hệ thống');
-      }
-
-      // 4. Kiểm tra giới hạn dùng của User dưới khoá giao dịch (dùng locking current read chống phantom snapshot)
-      if (userId && userId.trim() !== '' && userId !== 'anonymous') {
-        const maxPerUser = voucher.max_usage_per_user || 1;
-        const userUsages = await manager
-          .createQueryBuilder(VoucherUsage, 'u')
-          .setLock('pessimistic_write')
-          .where('u.voucher_id = :voucherId AND u.user_id = :userId AND u.status = :status', {
-            voucherId: voucher.id,
-            userId: userId.trim(),
-            status: UsageStatus.USED,
-          })
-          .getMany();
-
-        if (userUsages.length >= maxPerUser) {
-          throw new BadRequestException('Bạn đã dùng hết số lượt cho phép của voucher này');
-        }
-      }
-
-      // 5. Tăng số lượt dùng nguyên tử
-      voucher.used_count += 1;
-      await manager.save(voucher);
-
-      // 6. Ghi nhận nhật ký sử dụng của User
-      if (userId && orderId) {
-        const usage = manager.create(VoucherUsage, {
-          voucher_id: voucher.id,
-          user_id: userId.trim(),
-          order_id: orderId.trim(),
-          status: UsageStatus.USED,
-        });
-        await manager.save(usage);
-      }
-
-      return voucher;
+      return claimed;
     });
+  }
+
+  private async claimOne(manager: EntityManager, normalizedCode: string, userId?: string, orderId?: string) {
+    // 1. Khóa dòng voucher (SELECT FOR UPDATE) ngay từ đầu để serialize giao dịch và chống MVCC phantom snapshot
+    const voucher = await manager
+      .createQueryBuilder(Voucher, 'v')
+      .setLock('pessimistic_write')
+      .where('v.code = :code', { code: normalizedCode })
+      .getOne();
+
+    if (!voucher) {
+      throw new NotFoundException('Voucher không tồn tại');
+    }
+
+    // 2. Kiểm tra tính Idempotent: Nếu orderId này đã claim chính mã này rồi thì trả về kết quả thành công, không trừ lần 2
+    if (orderId) {
+      const existingUsage = await manager.findOne(VoucherUsage, {
+        where: { voucher_id: voucher.id, order_id: orderId.trim(), status: UsageStatus.USED },
+      });
+      if (existingUsage) {
+        return voucher;
+      }
+    }
+
+    assertVoucherOwner(voucher, userId);
+
+    if (!voucher.is_active) {
+      throw new BadRequestException('Voucher hiện đang bị tạm dừng');
+    }
+
+    const now = new Date();
+    if (now < new Date(voucher.start_date) || now > new Date(voucher.end_date)) {
+      throw new BadRequestException('Voucher đã hết hạn hoặc chưa đến ngày áp dụng');
+    }
+    assertWithinDailyWindow(voucher, now);
+
+    // 3. Kiểm tra tổng lượt dùng toàn hệ thống
+    if (voucher.usage_limit && voucher.used_count >= voucher.usage_limit) {
+      throw new BadRequestException('Voucher đã hết số lượt sử dụng trên hệ thống');
+    }
+
+    // 4. Kiểm tra giới hạn dùng của User dưới khoá giao dịch (dùng locking current read chống phantom snapshot)
+    if (userId && userId.trim() !== '' && userId !== 'anonymous') {
+      const maxPerUser = voucher.max_usage_per_user || 1;
+      const userUsages = await manager
+        .createQueryBuilder(VoucherUsage, 'u')
+        .setLock('pessimistic_write')
+        .where('u.voucher_id = :voucherId AND u.user_id = :userId AND u.status = :status', {
+          voucherId: voucher.id,
+          userId: userId.trim(),
+          status: UsageStatus.USED,
+        })
+        .getMany();
+
+      if (userUsages.length >= maxPerUser) {
+        throw new BadRequestException('Bạn đã dùng hết số lượt cho phép của voucher này');
+      }
+    }
+
+    // 5. Tăng số lượt dùng nguyên tử
+    voucher.used_count += 1;
+    await manager.save(voucher);
+
+    // 6. Ghi nhận nhật ký sử dụng của User
+    if (userId && orderId) {
+      const usage = manager.create(VoucherUsage, {
+        voucher_id: voucher.id,
+        user_id: userId.trim(),
+        order_id: orderId.trim(),
+        status: UsageStatus.USED,
+      });
+      await manager.save(usage);
+    }
+
+    return voucher;
   }
 
   // HOÀN LẠI MÃ CHO NGƯỜI DÙNG KHI HUỶ ĐƠN HOẶC ROLLBACK SAGA (IDEMPOTENT)
   async releaseVoucher(code: string, userId?: string, orderId?: string) {
-    const normalizedCode = code.trim().toUpperCase();
+    return (await this.releaseVouchers([code], userId, orderId))[0];
+  }
 
-    return await this.dataSource.transaction(async (manager) => {
-      // 1. Khoá dòng voucher để cập nhật chính xác
-      const voucher = await manager
-        .createQueryBuilder(Voucher, 'v')
-        .setLock('pessimistic_write')
-        .where('v.code = :code', { code: normalizedCode })
-        .getOne();
+  /** Hoàn mọi mã của một đơn trong cùng giao dịch */
+  async releaseVouchers(codes: string[], userId?: string, orderId?: string) {
+    return this.dataSource.transaction('READ COMMITTED', async (manager) => {
+      const results: Array<{ success: boolean; message: string }> = [];
+      for (const code of this.normalizeCodes(codes).sort()) {
+        results.push(await this.releaseOne(manager, code, userId, orderId));
+      }
+      return results;
+    });
+  }
 
-      if (!voucher) {
-        return { success: false, message: 'Voucher không tồn tại' };
+  private async releaseOne(manager: EntityManager, normalizedCode: string, userId?: string, orderId?: string) {
+    // 1. Khoá dòng voucher để cập nhật chính xác
+    const voucher = await manager
+      .createQueryBuilder(Voucher, 'v')
+      .setLock('pessimistic_write')
+      .where('v.code = :code', { code: normalizedCode })
+      .getOne();
+
+    if (!voucher) {
+      return { success: false, message: 'Voucher không tồn tại' };
+    }
+
+    // 2. Kiểm tra tính Idempotent: Chỉ giảm used_count nếu tìm thấy lượt dùng USED thật sự
+    if (orderId) {
+      const whereClause: any = {
+        voucher_id: voucher.id,
+        order_id: orderId.trim(),
+        status: UsageStatus.USED,
+      };
+      if (userId && userId.trim() !== '') {
+        whereClause.user_id = userId.trim();
       }
 
-      // 2. Kiểm tra tính Idempotent: Chỉ giảm used_count nếu tìm thấy lượt dùng USED thật sự
-      if (orderId) {
-        const whereClause: any = {
-          voucher_id: voucher.id,
-          order_id: orderId.trim(),
-          status: UsageStatus.USED,
-        };
-        if (userId && userId.trim() !== '') {
-          whereClause.user_id = userId.trim();
-        }
+      const usage = await manager.findOne(VoucherUsage, {
+        where: whereClause,
+      });
 
-        const usage = await manager.findOne(VoucherUsage, {
-          where: whereClause,
-        });
-
-        if (!usage) {
-          return {
-            success: true,
-            message: 'Đơn hàng này chưa dùng hoặc đã được hoàn lại voucher trước đó (Idempotent)',
-          };
-        }
-
-        usage.status = UsageStatus.REFUNDED;
-        await manager.save(usage);
-
-        if (voucher.used_count > 0) {
-          voucher.used_count -= 1;
-          await manager.save(voucher);
-        }
-
+      if (!usage) {
         return {
           success: true,
-          message: `Đã mở lại mã giảm giá '${normalizedCode}' cho tài khoản thành công.`,
+          message: 'Đơn hàng này chưa dùng hoặc đã được hoàn lại voucher trước đó (Idempotent)',
         };
       }
 
-      // Fallback nếu không có userId / orderId
+      usage.status = UsageStatus.REFUNDED;
+      await manager.save(usage);
+
       if (voucher.used_count > 0) {
         voucher.used_count -= 1;
         await manager.save(voucher);
@@ -685,9 +734,20 @@ export class DiscountService implements OnModuleInit {
 
       return {
         success: true,
-        message: `Đã hoàn lại lượt dùng mã giảm giá '${normalizedCode}'.`,
+        message: `Đã mở lại mã giảm giá '${normalizedCode}' cho tài khoản thành công.`,
       };
-    });
+    }
+
+    // Fallback nếu không có userId / orderId
+    if (voucher.used_count > 0) {
+      voucher.used_count -= 1;
+      await manager.save(voucher);
+    }
+
+    return {
+      success: true,
+      message: `Đã hoàn lại lượt dùng mã giảm giá '${normalizedCode}'.`,
+    };
   }
 
   /**
@@ -696,7 +756,7 @@ export class DiscountService implements OnModuleInit {
    * - Tiền mặt: mức giảm ≥ 1.000đ và không lớn hơn đơn tối thiểu
    * - Phần trăm: 1–100% và phải có mức giảm tối đa ≥ 1.000đ
    * - Đơn tối thiểu = 0đ hoặc ≥ 1.000đ
-   * - Mã freeship: mức giảm là số tiền phí giao hàng, không dùng kiểu phần trăm
+   * - Mã freeship: mức giảm là số tiền phí giao hàng, không dùng kiểu phần trăm, không giới hạn mặt hàng
    * - Lượt dùng mỗi khách ≤ tổng lượt dùng
    */
   private assertVoucherRules(v: {
@@ -708,6 +768,7 @@ export class DiscountService implements OnModuleInit {
     usage_limit?: number | null;
     max_usage_per_user?: number | null;
     is_freeship?: boolean | null;
+    scope?: VoucherScope | null;
   }) {
     const fmt = (n: number) => `${new Intl.NumberFormat('vi-VN').format(n)}đ`;
     if (!/^[A-Z0-9_-]{3,20}$/.test(v.code)) {
@@ -715,6 +776,9 @@ export class DiscountService implements OnModuleInit {
     }
     if (v.is_freeship && v.discount_type === DiscountType.PERCENTAGE) {
       throw new BadRequestException('Mã freeship phải giảm theo số tiền, không dùng kiểu phần trăm.');
+    }
+    if (v.is_freeship && v.scope && v.scope !== VoucherScope.ALL) {
+      throw new BadRequestException('Mã freeship giảm phí giao hàng của cả đơn, không chọn riêng sản phẩm hay nhóm sản phẩm.');
     }
     const value = Number(v.discount_value);
     const minOrder = Number(v.min_order_value || 0);
@@ -2103,6 +2167,19 @@ export class DiscountService implements OnModuleInit {
     ];
   }
 
+  /** Các nhóm nước uống cho giải "Giảm 15% Nước"; không lấy được danh sách nhóm thì mã áp cho cả đơn như trước */
+  private async fetchDrinkCategories(): Promise<VoucherScopeTarget[]> {
+    const baseUrl = process.env.PRODUCT_SERVICE_URL || 'http://localhost:3002';
+    try {
+      const res = await axios.get(`${baseUrl}/categories`, { timeout: 3000 });
+      const categories: Array<{ id: string; name: string }> = Array.isArray(res.data) ? res.data : [];
+      return categories.filter((c) => DRINK_CATEGORY_PATTERN.test(c.name)).map((c) => ({ id: c.id, name: c.name }));
+    } catch (err: any) {
+      this.logger.warn(`Không lấy được nhóm nước uống cho giải Vòng Quay: ${err?.message}`);
+      return [];
+    }
+  }
+
   async getSpinStatus(userId?: string) {
     if (!userId) {
       return { hasSpunToday: false, todayRecord: null };
@@ -2141,6 +2218,8 @@ export class DiscountService implements OnModuleInit {
     // Mỗi lượt trúng có mã riêng, dùng một lần, chỉ tài khoản trúng dùng được
     const voucherCode = chosen.isWinning ? `${chosen.code}-${randomBytes(4).toString('hex').toUpperCase()}` : null;
 
+    const drinkTargets = chosen.code === 'DRINK15' ? await this.fetchDrinkCategories() : [];
+
     let record: SpinHistory;
     try {
       record = await this.dataSource.transaction(async (manager) => {
@@ -2164,7 +2243,10 @@ export class DiscountService implements OnModuleInit {
               discount_value:
                 { CSM20KSPECIAL: 20000, DRINK15: 15, FREESHIP99: SPIN_FREESHIP_MAX }[chosen.code as string] ?? 10000,
               max_discount_amount: chosen.code === 'DRINK15' ? SPIN_PERCENT_MAX_DISCOUNT : undefined,
-              min_order_value: 50000,
+              // Mã theo nhóm nước: mức tối thiểu chỉ xét tiền nước nên không đặt
+              min_order_value: drinkTargets.length > 0 ? 0 : 50000,
+              scope: drinkTargets.length > 0 ? VoucherScope.CATEGORY : VoucherScope.ALL,
+              scope_targets: drinkTargets.length > 0 ? drinkTargets : null,
               usage_limit: 1,
               max_usage_per_user: 1,
               is_freeship: chosen.code === 'FREESHIP99',

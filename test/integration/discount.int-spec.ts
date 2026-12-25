@@ -78,6 +78,44 @@ describe('Khuyến mãi trên MySQL thật', () => {
     expect((await vouchers.findOneByOrFail({ id })).used_count).toBe(claimed);
   });
 
+  it('nhiều mã cho một đơn: giữ tất cả hoặc không giữ mã nào, đặt cùng lúc không khoá chéo, huỷ thì hoàn đủ', async () => {
+    const vouchers = dataSource.getRepository(Voucher);
+    const make = (code: string, extra: Partial<Voucher> = {}) =>
+      vouchers.save({
+        code,
+        discount_type: DiscountType.FIXED_AMOUNT,
+        discount_value: 1000,
+        usage_limit: 100,
+        max_usage_per_user: 1,
+        start_date: new Date(Date.now() - 86_400_000),
+        end_date: new Date(Date.now() + 86_400_000),
+        ...extra,
+      });
+    await Promise.all([make('MULTI_A'), make('MULTI_B', { usage_limit: 10 }), make('MULTI_C'), make('MULTI_D')]);
+    const usedOf = async (...codes: string[]) =>
+      Promise.all(codes.map(async (code) => (await vouchers.findOneByOrFail({ code })).used_count));
+
+    // 30 đơn cùng lúc gửi mã theo thứ tự ngược nhau, MULTI_B chỉ còn 10 lượt; 20 đơn khác dùng mã khác
+    const orders = Array.from({ length: 30 }, (_, i) => ({
+      codes: i % 2 ? ['MULTI_A', 'MULTI_B'] : ['MULTI_B', 'MULTI_A'],
+      userId: `m${i}`,
+      orderId: `multi-${i}`,
+    }));
+    const others = Array.from({ length: 20 }, (_, i) => outcome(service.claimVouchers([i % 2 ? 'MULTI_C' : 'MULTI_D'], `n${i}`, `other-${i}`)));
+    const results = await Promise.all(orders.map((o) => outcome(service.claimVouchers(o.codes, o.userId, o.orderId))));
+    expect(results.filter((r) => r === 'ok')).toHaveLength(10);
+    expect(results.filter((r) => r === 400)).toHaveLength(20);
+    expect(await Promise.all(others)).toEqual(Array(20).fill('ok'));
+    expect(await usedOf('MULTI_A', 'MULTI_B', 'MULTI_C', 'MULTI_D')).toEqual([10, 10, 10, 10]);
+
+    const won = orders[results.indexOf('ok')];
+    await service.claimVouchers(won.codes, won.userId, won.orderId); // gọi lại không trừ thêm lượt
+    expect(await usedOf('MULTI_A', 'MULTI_B')).toEqual([10, 10]);
+    await service.releaseVouchers(won.codes, won.userId, won.orderId);
+    await service.releaseVouchers(won.codes, won.userId, won.orderId);
+    expect(await usedOf('MULTI_A', 'MULTI_B')).toEqual([9, 9]);
+  });
+
   it('voucher theo nhóm sản phẩm và khung giờ lưu đủ điều kiện, đọc lại tính đúng phần được giảm', async () => {
     await service.createVoucher({
       code: 'DOUONG10',

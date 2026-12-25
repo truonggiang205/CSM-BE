@@ -24,7 +24,7 @@ import { randomUUID } from 'crypto';
 import axios from 'axios';
 import { EVENT_TYPES, requireEnv } from '@csm/config';
 import { OrderEventsService } from './messaging/order-events.service';
-import { Order, OrderStatus } from './entities/order.entity';
+import { AppliedVoucher, Order, OrderStatus } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
 import { OrderReview } from './entities/order-review.entity';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -226,7 +226,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
 
   @Post()
   async createOrder(@Req() req: any, @Body() dto: CreateOrderDto) {
-    const { branchId, items = [], combos = [], shippingAddress, recipientName, recipientPhone, note, paymentMethod, voucherCode } = dto;
+    const { branchId, items = [], combos = [], shippingAddress, recipientName, recipientPhone, note, paymentMethod, voucherCode, voucherCodes } = dto;
     const userId = req.user?.id || req.headers['x-user-id'] || 'anonymous';
     const orderId = randomUUID();
 
@@ -491,6 +491,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     }));
 
     let savedOrder: Order | undefined;
+    let appliedVouchers: AppliedVoucher[] = [];
     let voucherClaimAttempted = false;
 
     // SAGA BÙ TRỪ dùng chung cho mọi bước thất bại sau khi đã giữ hàng: xoá đơn, trả kho, voucher và suất khuyến mãi
@@ -513,7 +514,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
         try {
           await axios.post(
             `${DISCOUNT_SERVICE_URL}/discounts/vouchers/release`,
-            { code: appliedVoucherCode, userId: userId.toString(), orderId: savedOrder.id },
+            { codes: appliedVouchers.map((v) => v.code), userId: userId.toString(), orderId: savedOrder.id },
             { headers: internalHeaders, timeout: 5000 },
           );
         } catch (relErr: any) {
@@ -539,18 +540,18 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    // --- BƯỚC 1.5: XÁC THỰC VOUCHER TỪ DISCOUNT SERVICE (NẾU CÓ TRUYỀN VOUCHER CODE) ---
+    // --- BƯỚC 1.5: XÁC THỰC CÁC VOUCHER KHÁCH CHỌN TỪ DISCOUNT SERVICE ---
     const subtotal = verifiedItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
     const shippingFee = computeShippingFee(subtotal, settings);
     let discountAmount = 0;
-    let appliedVoucherCode: string | null = null;
+    const requestedCodes = (voucherCodes ?? [voucherCode ?? '']).filter((c) => c.trim() !== '');
 
-    if (voucherCode && voucherCode.trim() !== '') {
+    if (requestedCodes.length > 0) {
       try {
-        const discountRes = await axios.post(
-          `${DISCOUNT_SERVICE_URL}/discounts/vouchers/validate`,
+        const { data } = await axios.post(
+          `${DISCOUNT_SERVICE_URL}/discounts/vouchers/validate-cart`,
           {
-            code: voucherCode.trim(),
+            codes: requestedCodes,
             orderValue: subtotal,
             userId: userId.toString(),
             shippingFee: shippingFee,
@@ -563,14 +564,21 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
           },
           { headers: { 'x-internal-secret': process.env.INTERNAL_SECRET || '' }, timeout: 5000 },
         );
-        if (discountRes.data && (discountRes.data.valid || discountRes.data.isValid)) {
-          discountAmount = Number(discountRes.data.discountAmount) || 0;
-          appliedVoucherCode = voucherCode.trim().toUpperCase();
+        // Một mã không dùng được thì không tạo đơn, để khách không trả nhiều hơn số tiền đã thấy
+        if (data.rejected.length > 0) {
+          throw new HttpException(data.rejected[0].message, HttpStatus.BAD_REQUEST);
         }
+        discountAmount = Number(data.discountAmount);
+        appliedVouchers = data.applied.map(({ code, kind, discountAmount: amount }: AppliedVoucher) => ({
+          code,
+          kind,
+          discountAmount: amount,
+        }));
       } catch (discErr: any) {
         await compensate();
+        if (discErr instanceof HttpException) throw discErr;
         throw new HttpException(
-          discErr.response?.data?.message || 'Mã giảm giá không hợp lệ hoặc đã hết hạn',
+          discErr.response?.data?.message || 'Chưa kiểm tra được mã giảm giá, vui lòng thử lại',
           HttpStatus.BAD_REQUEST,
         );
       }
@@ -589,7 +597,8 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
         branch_id: branchId.toString(),
         subtotal_amount: subtotal,
         discount_amount: discountAmount,
-        voucher_code: appliedVoucherCode,
+        voucher_code: appliedVouchers.map((v) => v.code).join(', ') || null,
+        applied_vouchers: appliedVouchers.length > 0 ? appliedVouchers : null,
         recipient_name: recipientName || null,
         recipient_phone: recipientPhone || null,
         shipping_address: shippingAddress,
@@ -615,12 +624,12 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       savedOrder = this.orderEvents ? await this.orderEvents.createOrder(order) : await this.orderRepository.save(order);
       console.log(`[OrderService] Đã lưu đơn hàng (${initialStatus}) vào Database: ${savedOrder.id}`);
 
-      if (appliedVoucherCode) {
+      if (appliedVouchers.length > 0) {
         voucherClaimAttempted = true;
         try {
           await axios.post(
             `${DISCOUNT_SERVICE_URL}/discounts/vouchers/claim`,
-            { code: appliedVoucherCode, userId: userId.toString(), orderId: savedOrder.id },
+            { codes: appliedVouchers.map((v) => v.code), userId: userId.toString(), orderId: savedOrder.id },
             { headers: internalHeaders, timeout: 5000 },
           );
         } catch (claimErr: any) {
@@ -974,11 +983,11 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     if (newStatus === OrderStatus.CANCELLED) {
       if (order.voucher_code) {
         try {
-          console.log(`[OrderService] Đơn hàng ${order.id} bị huỷ, gọi release voucher ${order.voucher_code}...`);
+          console.log(`[OrderService] Đơn hàng ${order.id} bị huỷ, hoàn voucher ${order.voucher_code}...`);
           await axios.post(
             `${DISCOUNT_SERVICE_URL}/discounts/vouchers/release`,
             {
-              code: order.voucher_code,
+              codes: order.applied_vouchers?.map((v) => v.code) ?? [order.voucher_code],
               userId: order.user_id,
               orderId: order.id,
             },
