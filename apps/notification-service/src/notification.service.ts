@@ -55,7 +55,9 @@ export function buildOrderNotification(eventType: string, payload: OrderEventPay
       title: 'Đặt hàng thành công',
       message: isCod
         ? `Đơn ${code} (${total}) đã được cửa hàng tiếp nhận. Bạn thanh toán khi nhận hàng nhé.`
-        : `Đơn ${code} (${total}) đã được tạo. Bạn hoàn tất thanh toán để cửa hàng chuẩn bị hàng nhé.`,
+        : payload.paidAt
+          ? `Đơn ${code} (${total}) đã được cửa hàng tiếp nhận. Đơn này bạn không cần thanh toán thêm.`
+          : `Đơn ${code} (${total}) đã được tạo. Bạn hoàn tất thanh toán để cửa hàng chuẩn bị hàng nhé.`,
       link,
     };
   }
@@ -95,9 +97,10 @@ export function buildOrderNotification(eventType: string, payload: OrderEventPay
         link,
       };
     case 'CANCELLED': {
-      // Đơn COD đang giao chưa thu tiền thì không có gì để hoàn
+      // Đơn COD đang giao chưa thu tiền và đơn 0đ thì không có gì để hoàn
       const wasPaid =
-        payload.oldStatus === 'PAID' || (payload.oldStatus === 'DELIVERING' && (!isCod || Boolean(payload.paidAt)));
+        payload.totalAmount !== 0 &&
+        (payload.oldStatus === 'PAID' || (payload.oldStatus === 'DELIVERING' && (!isCod || Boolean(payload.paidAt))));
       return {
         type: 'ORDER_CANCELLED',
         title: 'Đơn hàng đã bị huỷ',

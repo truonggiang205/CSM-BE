@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { HttpException } from '@nestjs/common';
 import axios from 'axios';
+import * as jwt from 'jsonwebtoken';
 import { PaymentLedgerService } from './payment-ledger.service';
 import { ledgerProviders } from './testing/fake-payment-repository';
 import { PaymentController } from './payment.controller';
@@ -92,6 +93,21 @@ describe('PaymentController - cổng VNPay sandbox', () => {
       mockedAxios.get.mockResolvedValue({ data: { ...pendingOrder, status: 'PAID' } });
       const req: any = { headers: { 'x-internal-secret': 'test-internal-secret' } };
       await expect(controller.createPayment({ orderId: ORDER_ID, amount: 0, method: 'ATM' }, req)).rejects.toThrow(HttpException);
+    });
+
+    it('Khách gửi method=MOMO cho đơn ATM -> vẫn phải trả qua VNPay, không nhận được link mô phỏng', async () => {
+      mockedAxios.get.mockResolvedValue({ data: pendingOrder });
+      const req: any = { headers: { 'x-user-id': 'u1', 'x-user-role': 'CUSTOMER' } };
+      const result: any = await controller.createPayment({ orderId: ORDER_ID, amount: 1, method: 'MOMO' }, req);
+      expect(result.provider).toBe('VNPAY');
+      expect(result.token).toBeUndefined();
+    });
+
+    it('Đơn ATM không xác nhận được bằng trang mô phỏng khi đã bật VNPay', async () => {
+      mockedAxios.get.mockResolvedValue({ data: pendingOrder });
+      const token = jwt.sign({ orderId: ORDER_ID }, process.env.PAYMENT_SIMULATION_SECRET!);
+      await expect(controller.simulateSuccessPost({ orderId: ORDER_ID, token }, '')).rejects.toMatchObject({ status: 400 });
+      expect(payments).toHaveLength(0);
     });
 
     it('MOMO vẫn dùng luồng mô phỏng như cũ', async () => {
@@ -266,5 +282,28 @@ describe('PaymentController - cổng VNPay sandbox', () => {
 
     respond(minutesAgo(31));
     await expect(controller.createPayment({ orderId: ORDER_ID, amount: 0, method: 'ATM' }, internal)).rejects.toThrow('quá hạn');
+  });
+
+  describe('GET /payments/my/:orderId/refund', () => {
+    const cancelled = { ...pendingOrder, status: 'CANCELLED' };
+    const owner: any = { headers: { 'x-user-id': 'u1', 'x-user-role': 'CUSTOMER' } };
+
+    it('chủ đơn thấy số tiền đang chờ hoàn, rồi thấy đã hoàn', async () => {
+      mockedAxios.get.mockResolvedValue({ data: cancelled });
+      expect(await controller.getMyRefund(ORDER_ID, owner)).toEqual({ status: null, amount: 0, refundedAt: null });
+
+      const payment = await ledger.ensure(cancelled, 'VNPAY', `${ORDER_ID}-1`);
+      await ledger.recordReceived(payment, { responseCode: '00' });
+      expect(await controller.getMyRefund(ORDER_ID, owner)).toMatchObject({ status: 'REFUND_REQUIRED', amount: 125000 });
+
+      await ledger.confirmRefund(payment.id, 'mgr@csm.vn');
+      expect(await controller.getMyRefund(ORDER_ID, owner)).toMatchObject({ status: 'REFUNDED', amount: 125000 });
+    });
+
+    it('người khác nhận 404', async () => {
+      mockedAxios.get.mockResolvedValue({ data: cancelled });
+      const other: any = { headers: { 'x-user-id': 'u2', 'x-user-role': 'CUSTOMER' } };
+      await expect(controller.getMyRefund(ORDER_ID, other)).rejects.toMatchObject({ status: 404 });
+    });
   });
 });

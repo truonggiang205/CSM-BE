@@ -12,6 +12,7 @@ import { Combo } from './entities/combo.entity';
 import { ComboItem } from './entities/combo-item.entity';
 import { SpinHistory } from './entities/spin-history.entity';
 import { FlashSalePurchase } from './entities/flash-sale-purchase.entity';
+import { ComboPurchase } from './entities/combo-purchase.entity';
 
 @Module({
   imports: [
@@ -29,7 +30,7 @@ import { FlashSalePurchase } from './entities/flash-sale-purchase.entity';
       useFactory: (config: ConfigService) => ({
         type: 'mysql',
         url: config.getOrThrow<string>('DISCOUNT_DB_URL'),
-        entities: [Voucher, VoucherUsage, FlashSaleCampaign, FlashSaleItem, Combo, ComboItem, SpinHistory, FlashSalePurchase],
+        entities: [Voucher, VoucherUsage, FlashSaleCampaign, FlashSaleItem, Combo, ComboItem, SpinHistory, FlashSalePurchase, ComboPurchase],
         synchronize:
           config.get<string>('NODE_ENV') === 'development' ||
           config.get<string>('DB_SYNC') === 'true',

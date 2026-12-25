@@ -1,4 +1,6 @@
+import axios from 'axios';
 import { DataSource } from 'typeorm';
+import { OrderController } from '../../apps/order-service/src/order.controller';
 import { Order, OrderStatus } from '../../apps/order-service/src/entities/order.entity';
 import { OrderItem } from '../../apps/order-service/src/entities/order-item.entity';
 import { OrderReview } from '../../apps/order-service/src/entities/order-review.entity';
@@ -58,5 +60,49 @@ describe('Đơn hàng trên MySQL thật', () => {
       expect(results.filter(Boolean)).toHaveLength(1);
       expect(await dataSource.getRepository(OutboxEvent).countBy({ aggregate_id: order.id })).toBe(2);
     }
+  });
+
+  it('huỷ đơn lúc service khác tạm ngưng: ghi lại bước còn thiếu, job làm nốt đúng các bước đó', async () => {
+    const controller = new OrderController(
+      dataSource.getRepository(Order), dataSource.getRepository(OrderItem), undefined, undefined, events,
+    );
+    const post = jest.spyOn(axios, 'post');
+    const pending = async (id: string) =>
+      (await dataSource.getRepository(Order).findOneOrFail({ where: { id }, select: ['id', 'pending_compensations'] })).pending_compensations;
+    const stepsCalled = () => post.mock.calls.map(([url]) => String(url).split('/').pop()).sort();
+
+    const order = newOrder({ status: OrderStatus.PAID, payment_method: 'ATM', voucher_code: 'CSM20K' });
+    order.items = [
+      { product_id: 'p1', product_name_snapshot: 'Milo', price_snapshot: 10000, quantity: 1, item_type: 'PRODUCT' } as OrderItem,
+    ];
+    const saved = await events.createOrder(order);
+
+    post.mockImplementation((url: string) =>
+      /return-stock|refund-required/.test(url) ? Promise.reject(new Error('ECONNREFUSED')) : Promise.resolve({ data: {} }),
+    );
+    const cancelled = await controller.updateOrderStatus(
+      saved.id, { status: OrderStatus.CANCELLED }, { user: { id: 'admin', role: 'ADMIN' }, headers: {} },
+    );
+    expect(cancelled.status).toBe(OrderStatus.CANCELLED);
+    expect(cancelled).not.toHaveProperty('pending_compensations');
+    expect(await pending(saved.id)).toEqual(['STOCK', 'REFUND']);
+
+    // Chưa đủ một phút thì nhường cho lệnh huỷ; service vẫn ngưng thì giữ nguyên danh sách
+    post.mockClear();
+    expect(await controller.resumeCompensations(new Date())).toEqual([]);
+    expect(post).not.toHaveBeenCalled();
+    const later = new Date(Date.now() + 5 * 60_000);
+    expect(await controller.resumeCompensations(later)).toEqual([]);
+    expect(await pending(saved.id)).toEqual(['STOCK', 'REFUND']);
+
+    post.mockReset().mockResolvedValue({ data: {} });
+    expect(await controller.resumeCompensations(later)).toEqual([saved.id]);
+    expect(stepsCalled()).toEqual(['refund-required', 'return-stock']);
+    expect(await pending(saved.id)).toEqual([]);
+
+    post.mockClear();
+    expect(await controller.resumeCompensations(later)).toEqual([]);
+    expect(post).not.toHaveBeenCalled();
+    post.mockRestore();
   });
 });

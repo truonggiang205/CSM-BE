@@ -11,6 +11,15 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
 jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 
+/** Kết quả discount-service trả về khi mọi mã đều dùng được */
+const QUOTE = {
+  applied: [
+    { code: 'VOUCHER_SAGA_TEST', kind: 'ORDER', description: null, discountAmount: 10000 },
+  ],
+  rejected: [],
+  discountAmount: 10000,
+};
+
 describe('Order Service Saga Rollback Test (Ep loi DB sau khi reserve-stock)', () => {
   let orderController: OrderController;
   let orderRepository: any;
@@ -175,8 +184,8 @@ describe('Order Service Saga Rollback Test (Ep loi DB sau khi reserve-stock)', (
       if (url.includes('/inventory/reserve-stock')) {
         return Promise.resolve({ data: { success: true }, status: 200 } as any);
       }
-      if (url.includes('/discounts/vouchers/validate')) {
-        return Promise.resolve({ data: { valid: true, discountAmount: 10000 }, status: 200 } as any);
+      if (url.includes('/discounts/vouchers/validate-cart')) {
+        return Promise.resolve({ data: QUOTE, status: 200 } as any);
       }
       if (url.includes('/discounts/vouchers/claim')) {
         // Giả lập claim bị timeout 5s hoặc lỗi mạng
@@ -188,7 +197,7 @@ describe('Order Service Saga Rollback Test (Ep loi DB sau khi reserve-stock)', (
       }
       if (url.includes('/discounts/vouchers/release')) {
         releaseVoucherCalled = true;
-        releasedVoucherCode = body.code;
+        releasedVoucherCode = body.codes.join();
         return Promise.resolve({ data: { success: true }, status: 200 } as any);
       }
       return Promise.resolve({ data: {}, status: 200 } as any);
@@ -229,8 +238,8 @@ describe('Order Service Saga Rollback Test (Ep loi DB sau khi reserve-stock)', (
     mockedAxios.post.mockImplementation((url: string) => {
       const key = url.replace(/^https?:\/\/[^/]+/, '');
       calls.push(key);
-      if (url.includes('/discounts/vouchers/validate')) {
-        return Promise.resolve({ data: { valid: true, discountAmount: 10000 } } as any);
+      if (url.includes('/discounts/vouchers/validate-cart')) {
+        return Promise.resolve({ data: QUOTE } as any);
       }
       if (url.includes('/inventory/confirm-deduct')) {
         return Promise.reject(new Error('connect ECONNREFUSED inventory-service'));
@@ -270,7 +279,7 @@ describe('Order Service Saga Rollback Test (Ep loi DB sau khi reserve-stock)', (
     });
     let validateBody: any;
     mockedAxios.post.mockImplementation((url: string, body: any) => {
-      if (url.includes('/discounts/vouchers/validate')) {
+      if (url.includes('/discounts/vouchers/validate-cart')) {
         validateBody = body;
         return Promise.reject({ response: { data: { message: 'Mã chỉ áp dụng từ 14:00 đến 16:00' } } });
       }
@@ -279,6 +288,57 @@ describe('Order Service Saga Rollback Test (Ep loi DB sau khi reserve-stock)', (
 
     await expect(orderController.createOrder(mockReq, orderDto as any)).rejects.toThrow('14:00 đến 16:00');
     expect(validateBody.items).toEqual([{ productId: 'prod-001', categoryId: 'cat-drink', amount: 100000 }]);
+  });
+
+  it('Nhiều voucher: lưu từng mã kèm số tiền giảm, giữ và hoàn đủ các mã; có mã lỗi thì không tạo đơn', async () => {
+    const mockReq = { user: { id: 'usr-multi', role: 'CUSTOMER' }, headers: {} };
+    const orderDto = {
+      branchId: 'br-01',
+      items: [{ productId: 'prod-001', quantity: 2 }],
+      shippingAddress: '1 Le Loi',
+      paymentMethod: 'COD',
+      voucherCodes: ['DOUONG10', 'CSM10PCT'],
+    };
+    mockedAxios.get.mockImplementation((url: string) => {
+      if (url.includes('/branches/')) return Promise.resolve({ data: { id: 'br-01' } } as any);
+      if (url.includes('/products/'))
+        return Promise.resolve({ data: { id: 'prod-001', name: 'Trà Sữa', base_price: 50000 } } as any);
+      return Promise.reject(new Error('Unknown GET URL'));
+    });
+    const applied = [
+      { code: 'DOUONG10', kind: 'ITEM', discountAmount: 10000 },
+      { code: 'CSM10PCT', kind: 'ORDER', discountAmount: 9000 },
+    ];
+    let rejected: any[] = [];
+    let failStock = false;
+    const sent: Record<string, any> = {};
+    mockedAxios.post.mockImplementation((url: string, body: any) => {
+      const action = url.replace(/^.*\/discounts\/vouchers\/|^.*\/inventory\//, '');
+      sent[action] = body;
+      if (action === 'validate-cart') return Promise.resolve({ data: { applied, rejected, discountAmount: 19000 } } as any);
+      if (action === 'confirm-deduct' && failStock) return Promise.reject(new Error('ECONNREFUSED'));
+      return Promise.resolve({ data: { success: true } } as any);
+    });
+    orderRepository.create = jest.fn((o: any) => o);
+    orderRepository.save = jest.fn().mockImplementation((o) => Promise.resolve(o));
+    orderRepository.delete = jest.fn().mockResolvedValue({ affected: 1 });
+
+    await orderController.createOrder(mockReq, orderDto as any);
+    expect(sent['validate-cart'].codes).toEqual(['DOUONG10', 'CSM10PCT']);
+    expect(orderRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({ discount_amount: 19000, voucher_code: 'DOUONG10, CSM10PCT', applied_vouchers: applied }),
+    );
+    expect(sent.claim.codes).toEqual(['DOUONG10', 'CSM10PCT']);
+    expect(sent.release).toBeUndefined();
+
+    failStock = true;
+    await expect(orderController.createOrder(mockReq, orderDto as any)).rejects.toMatchObject({ status: 503 });
+    expect(sent.release.codes).toEqual(['DOUONG10', 'CSM10PCT']);
+
+    rejected = [{ code: 'CSM10PCT', message: 'Mã đã hết lượt' }];
+    (orderRepository.save as jest.Mock).mockClear();
+    await expect(orderController.createOrder(mockReq, orderDto as any)).rejects.toThrow('Mã đã hết lượt');
+    expect(orderRepository.save).not.toHaveBeenCalled();
   });
 
   it('Giờ Vàng: chỉ phần được cấp suất tính giá sale, phần vượt giới hạn tính giá gốc; lỗi giữ kho -> trả suất', async () => {

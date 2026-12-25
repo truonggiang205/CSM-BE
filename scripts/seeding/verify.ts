@@ -37,6 +37,7 @@ const SEEDED_TABLES: TableSpec[] = [
   { dsKey: 'discount', dbName: 'csm_discount', table: 'flash_sale_campaigns' },
   { dsKey: 'discount', dbName: 'csm_discount', table: 'flash_sale_items' },
   { dsKey: 'discount', dbName: 'csm_discount', table: 'flash_sale_purchases' },
+  { dsKey: 'discount', dbName: 'csm_discount', table: 'combo_purchases' },
   { dsKey: 'discount', dbName: 'csm_discount', table: 'spin_history' },
   { dsKey: 'notification', dbName: 'csm_notification', table: 'notifications' },
   { dsKey: 'notification', dbName: 'csm_notification', table: 'newsletter_subscribers' },

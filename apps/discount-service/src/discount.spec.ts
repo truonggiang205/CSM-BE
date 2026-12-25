@@ -11,6 +11,9 @@ import { SpinHistory } from './entities/spin-history.entity';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import axios from 'axios';
 import { DataSource } from 'typeorm';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { UpdateVoucherDto } from './dto/update-voucher.dto';
 import { BadRequestException, NotFoundException, ConflictException, ForbiddenException } from '@nestjs/common';
 
 describe('DiscountService & DiscountController Unit Tests', () => {
@@ -76,6 +79,9 @@ describe('DiscountService & DiscountController Unit Tests', () => {
       return newV;
     }),
     create: jest.fn((dto: any) => ({ ...dto, id: `v-${Date.now()}`, used_count: 0, is_active: true })),
+    update: jest.fn(async (id: string, patch: any) => {
+      mockVouchers = mockVouchers.map((v) => (v.id === id ? { ...v, ...patch } : v));
+    }),
     delete: jest.fn(async (id: string) => {
       mockVouchers = mockVouchers.filter((v) => v.id !== id);
       return { affected: 1 };
@@ -124,7 +130,9 @@ describe('DiscountService & DiscountController Unit Tests', () => {
   };
 
   const mockDataSource = {
-    transaction: jest.fn(async (cb: (manager: any) => Promise<any>) => {
+    transaction: jest.fn(async (...args: any[]) => {
+      // transaction(cb) hoặc transaction(mức cô lập, cb)
+      const cb: (manager: any) => Promise<any> = args[args.length - 1];
       const mockManager = {
         findOne: jest.fn(async (entity: any, opts: any) => {
           if (entity === VoucherUsage) return mockUsageRepo.findOne(opts);
@@ -219,6 +227,7 @@ describe('DiscountService & DiscountController Unit Tests', () => {
       if (result.voucherCode) {
         expect(result.voucherCode).toMatch(/-[0-9A-F]{8}$/);
         expect(saved[1]).toMatchObject({ code: result.voucherCode, owner_user_id: 'u1', usage_limit: 1 });
+        if (saved[1].discount_type === DiscountType.PERCENTAGE) expect(saved[1].max_discount_amount).toBe(20000);
       }
     });
   });
@@ -615,6 +624,35 @@ describe('DiscountService & DiscountController Unit Tests', () => {
       await expect(service.toggleVoucher('v-uuid-001')).rejects.toThrow('hết lượt dùng');
     });
 
+    it('Voucher theo % làm tròn xuống đồng, không ra số lẻ', async () => {
+      mockVouchers = [
+        createMockVoucher({ discount_type: DiscountType.PERCENTAGE, discount_value: 7, max_discount_amount: 50000, min_order_value: 0 }),
+      ];
+      const res = await service.validateVoucher(mockVouchers[0].code, 33333);
+      expect(res).toMatchObject({ discountAmount: 2333, finalAmount: 31000 });
+    });
+
+    it('Mã freeship: báo lỗi khi đơn đã miễn phí giao hàng, không tạo được với kiểu %', async () => {
+      mockVouchers = [createMockVoucher({ is_freeship: true, min_order_value: 0 })];
+      const { code } = mockVouchers[0];
+      await expect(service.validateVoucher(code, 200000, undefined, 0)).rejects.toThrow('đã được miễn phí giao hàng');
+      expect((await service.validateVoucher(code, 50000, undefined, 5000)).discountAmount).toBe(5000);
+      await expect(
+        service.updateVoucher('v-uuid-001', { discount_type: DiscountType.PERCENTAGE, discount_value: 100 }),
+      ).rejects.toThrow('không dùng kiểu phần trăm');
+    });
+
+    it('Sửa voucher: giá trị quá giới hạn hoặc null bị chặn ở bước kiểm tra dữ liệu, mô tả thì xoá được', async () => {
+      const failed = async (body: object) =>
+        (await validate(plainToInstance(UpdateVoucherDto, body))).map((e) => e.property);
+      expect(await failed({ description: 'a'.repeat(256) })).toEqual(['description']);
+      expect(await failed({ usage_limit: 1.5, min_order_value: 1e9 })).toEqual(['min_order_value', 'usage_limit']);
+      expect((await failed({ code: null, min_order_value: null, start_date: null, is_freeship: null })).sort()).toEqual(
+        ['code', 'is_freeship', 'min_order_value', 'start_date'],
+      );
+      expect(await failed({ description: null, max_discount_amount: null })).toEqual([]);
+    });
+
     it('Sửa voucher chưa dùng: đổi được mức giảm và thời gian', async () => {
       mockVouchers = [createMockVoucher()];
       const res = await controller.updateVoucher(
@@ -728,6 +766,7 @@ describe('DiscountService & DiscountController Unit Tests', () => {
         createMockVoucher({
           discount_type: DiscountType.PERCENTAGE,
           discount_value: 10,
+          min_order_value: 0,
           scope: VoucherScope.PRODUCT,
           scope_targets: [coca],
         }),
@@ -738,14 +777,14 @@ describe('DiscountService & DiscountController Unit Tests', () => {
 
     it('giảm tiền mặt không vượt quá tiền của các món được áp dụng', async () => {
       mockVouchers = [
-        createMockVoucher({ discount_value: 50000, scope: VoucherScope.CATEGORY, scope_targets: [drink] }),
+        createMockVoucher({ discount_value: 50000, min_order_value: 0, scope: VoucherScope.CATEGORY, scope_targets: [drink] }),
       ];
       const res = await service.validateVoucher('CSM20K', 100000, undefined, 0, cart);
       expect(res.discountAmount).toBe(30000);
     });
 
     it('từ chối khi giỏ không có món phù hợp hoặc bên gọi không gửi danh sách món', async () => {
-      mockVouchers = [createMockVoucher({ scope: VoucherScope.PRODUCT, scope_targets: [coca] })];
+      mockVouchers = [createMockVoucher({ min_order_value: 0, scope: VoucherScope.PRODUCT, scope_targets: [coca] })];
       await expect(service.validateVoucher('CSM20K', 100000, undefined, 0, [cart[1]])).rejects.toThrow('Coca-Cola');
       await expect(service.validateVoucher('CSM20K', 100000)).rejects.toThrow('Coca-Cola');
     });
@@ -755,6 +794,7 @@ describe('DiscountService & DiscountController Unit Tests', () => {
         createMockVoucher({
           discount_value: 15000,
           is_freeship: true,
+          min_order_value: 0,
           scope: VoucherScope.CATEGORY,
           scope_targets: [drink],
         }),
@@ -765,12 +805,19 @@ describe('DiscountService & DiscountController Unit Tests', () => {
     });
 
     it('tự hỏi product-service nhóm sản phẩm khi bên gọi chưa gửi; product-service lỗi thì báo thử lại', async () => {
-      mockVouchers = [createMockVoucher({ scope: VoucherScope.CATEGORY, scope_targets: [drink] })];
+      mockVouchers = [createMockVoucher({ min_order_value: 0, scope: VoucherScope.CATEGORY, scope_targets: [drink] })];
       const items = [{ productId: 'coca', amount: 30000 }];
       const get = jest.spyOn(axios, 'get').mockResolvedValue({ data: { id: 'coca', category: drink } });
       expect((await service.validateVoucher('CSM20K', 100000, undefined, 0, items)).discountAmount).toBe(20000);
       get.mockRejectedValue(new Error('ECONNREFUSED'));
       await expect(service.validateVoucher('CSM20K', 100000, undefined, 0, items)).rejects.toMatchObject({ status: 503 });
+    });
+
+    it('mức mua tối thiểu của mã theo mặt hàng chỉ xét tiền của các món phù hợp', async () => {
+      mockVouchers = [createMockVoucher({ min_order_value: 50000, scope: VoucherScope.CATEGORY, scope_targets: [drink] })];
+      await expect(service.validateVoucher('CSM20K', 100000, undefined, 0, cart)).rejects.toThrow('chưa đạt giá trị tối thiểu 50.000đ');
+      const more = [{ ...cart[0], amount: 50000 }, cart[1]];
+      expect((await service.validateVoucher('CSM20K', 120000, undefined, 0, more)).discountAmount).toBe(20000);
     });
 
     it('ngoài khung giờ thì không kiểm tra được và không giữ lượt được', async () => {

@@ -10,6 +10,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -173,19 +174,17 @@ export class BranchController {
       );
     }
 
-    // 2. Kiểm tra đơn hàng đang PENDING hoặc CONFIRMED thuộc chi nhánh này
+    // 2. Còn đơn chưa giao xong (kể cả đã thanh toán, đang giao) thì chưa được xoá; không kiểm tra được cũng không xoá
+    let activeOrders: number;
     try {
-      const orderRes = await axios.get(`${ORDER_SERVICE_URL}/orders/branch/${id}/active-count`, {
-        timeout: 3000,
-      });
-      if (orderRes.data && orderRes.data.count > 0) {
-        throw new ConflictException(
-          `Không thể xóa chi nhánh còn ${orderRes.data.count} đơn hàng đang ở trạng thái PENDING hoặc CONFIRMED.`,
-        );
-      }
+      const { data } = await axios.get(`${ORDER_SERVICE_URL}/orders/branch/${id}/active-count`, { timeout: 3000 });
+      activeOrders = Number(data?.count) || 0;
     } catch (err: any) {
-      if (err instanceof ConflictException) throw err;
       console.warn(`[InventoryService] Không thể kết nối Order Service để kiểm tra đơn hàng: ${err.message}`);
+      throw new ServiceUnavailableException('Chưa kiểm tra được đơn hàng của chi nhánh, vui lòng thử lại sau ít phút');
+    }
+    if (activeOrders > 0) {
+      throw new ConflictException(`Không thể xóa chi nhánh còn ${activeOrders} đơn hàng chưa giao xong.`);
     }
 
     // 3. Thực hiện xoá mềm (is_active = false)

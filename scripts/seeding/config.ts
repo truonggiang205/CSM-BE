@@ -38,6 +38,7 @@ import { VoucherUsage } from '../../apps/discount-service/src/entities/voucher-u
 import { FlashSaleCampaign } from '../../apps/discount-service/src/entities/flash-sale-campaign.entity';
 import { FlashSaleItem } from '../../apps/discount-service/src/entities/flash-sale-item.entity';
 import { FlashSalePurchase } from '../../apps/discount-service/src/entities/flash-sale-purchase.entity';
+import { ComboPurchase } from '../../apps/discount-service/src/entities/combo-purchase.entity';
 import { Combo } from '../../apps/discount-service/src/entities/combo.entity';
 import { ComboItem } from '../../apps/discount-service/src/entities/combo-item.entity';
 import { SpinHistory } from '../../apps/discount-service/src/entities/spin-history.entity';
@@ -170,6 +171,7 @@ export function createAllDataSources(): AllDataSources {
         FlashSaleCampaign,
         FlashSaleItem,
         FlashSalePurchase,
+        ComboPurchase,
         Combo,
         ComboItem,
         SpinHistory,

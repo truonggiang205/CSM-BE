@@ -1,5 +1,5 @@
 import { CashRemittance } from '../../../apps/order-service/src/entities/cash-remittance.entity';
-import { Order, OrderStatus } from '../../../apps/order-service/src/entities/order.entity';
+import { AppliedVoucher, Order, OrderStatus } from '../../../apps/order-service/src/entities/order.entity';
 import { OrderItem } from '../../../apps/order-service/src/entities/order-item.entity';
 import { OrderReview } from '../../../apps/order-service/src/entities/order-review.entity';
 import { ProductReview } from '../../../apps/order-service/src/entities/product-review.entity';
@@ -7,9 +7,10 @@ import { OutboxEvent, OutboxStatus } from '../../../apps/order-service/src/entit
 import { StoreSetting } from '../../../apps/order-service/src/entities/store-setting.entity';
 import { VoucherUsage, UsageStatus } from '../../../apps/discount-service/src/entities/voucher-usage.entity';
 import { FlashSalePurchase, FlashSalePurchaseStatus } from '../../../apps/discount-service/src/entities/flash-sale-purchase.entity';
+import { ComboPurchase, ComboPurchaseStatus } from '../../../apps/discount-service/src/entities/combo-purchase.entity';
 import { StockTransaction, TransactionType } from '../../../apps/inventory-service/src/entities/stock-transaction.entity';
 import { Payment, PaymentStatus } from '../../../apps/payment-service/src/entities/payment.entity';
-import { Voucher } from '../../../apps/discount-service/src/entities/voucher.entity';
+import { Voucher, VoucherScope } from '../../../apps/discount-service/src/entities/voucher.entity';
 import { MEDIA, seedUuid } from '../config';
 import {
   chunkArray,
@@ -51,14 +52,17 @@ function computeDiscount(voucher: Voucher, subtotal: number, shippingFee: number
   const value = Number(voucher.discount_value);
   if (voucher.is_freeship) return Math.min(value, shippingFee);
   if (voucher.discount_type === 'FIXED_AMOUNT') return Math.min(value, subtotal);
-  const percent = Math.round((subtotal * value) / 100);
+  const percent = Math.floor((subtotal * value) / 100);
   return Math.min(percent, Number(voucher.max_discount_amount) || percent, subtotal);
 }
 
 export async function seedOrderModule(ctx: SeedContext): Promise<void> {
   const { profile, rng } = ctx;
   const admin = ctx.usersByEmail.get('admin@csm.vn')!;
-  const activeVouchers = Array.from(ctx.vouchersByCode.values()).filter((v) => v.is_active && !v.owner_user_id);
+  const activeVouchers = Array.from(ctx.vouchersByCode.values()).filter(
+    // Mã theo mặt hàng cần tính trên từng món, đơn mẫu chỉ dùng mã toàn đơn và freeship
+    (v) => v.is_active && !v.owner_user_id && (!v.scope || v.scope === VoucherScope.ALL),
+  );
   const todayCampaign = ctx.campaignsByName.get('Giờ Vàng Siêu Hời Hôm Nay');
   const todayFsItems = Array.from(ctx.flashSaleItemsByKey.entries())
     .filter(([k]) => todayCampaign && k.startsWith(`${todayCampaign.name}::`))
@@ -69,6 +73,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
   // Chuẩn bị dữ liệu đồng bộ sang csm_discount & csm_inventory sau khi insert orders
   const voucherUsagesDraft: Array<Partial<VoucherUsage>> = [];
   const flashSalePurchasesDraft: Array<Partial<FlashSalePurchase>> = [];
+  const comboPurchasesDraft: Array<Partial<ComboPurchase>> = [];
   const orderStockTxDraft: Array<Partial<StockTransaction>> = [];
   const paymentsDraft: Array<Partial<Payment>> = [];
   /** Phần chênh cần bù để sổ kho khớp tồn: đã xuất (nhập thêm từng ấy), đang giữ chỗ, và tồn bù cho đơn giữ chỗ */
@@ -215,6 +220,14 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
           combo_items_snapshot: snapshot,
           created_at: createdAt,
         });
+        comboPurchasesDraft.push({
+          id: seedUuid(`combo-purchase:${orderId}`),
+          order_id: orderId,
+          combo_id: combo.id,
+          quantity: qty,
+          status: status === OrderStatus.CANCELLED ? ComboPurchaseStatus.RELEASED : ComboPurchaseStatus.RESERVED,
+          created_at: createdAt,
+        });
       }
 
       // Suất Giờ Vàng chỉ gắn với đơn đặt hôm nay (chiến dịch bắt đầu hôm nay); bảo đảm có cả RESERVED và RELEASED
@@ -280,7 +293,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
       const shippingFee = subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : BASE_SHIPPING_FEE;
 
       // Áp dụng voucher cho khoảng 1/4 số đơn, chỉ mã còn hiệu lực lúc đặt và còn lượt của khách đó
-      let voucherCode: string | null = null;
+      let appliedVoucher: AppliedVoucher | null = null;
       let discountAmount = 0;
       if (i === 5 || i % 4 === 1) {
         const usable = activeVouchers.filter(
@@ -294,8 +307,8 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         );
         if (usable.length > 0) {
           const v = usable[i % usable.length];
-          voucherCode = v.code;
           discountAmount = computeDiscount(v, subtotal, shippingFee);
+          appliedVoucher = { code: v.code, kind: v.is_freeship ? 'FREESHIP' : 'ORDER', discountAmount };
           const useKey = `${v.id}::${customer.id}`;
           voucherUses.set(useKey, (voucherUses.get(useKey) || 0) + 1);
           voucherUsagesDraft.push({
@@ -398,7 +411,8 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         total_amount: totalAmount,
         payment_method: paymentMethod,
         status,
-        voucher_code: voucherCode,
+        voucher_code: appliedVoucher?.code ?? null,
+        applied_vouchers: appliedVoucher ? [appliedVoucher] : null,
         recipient_name: customer.full_name || 'Khách CSM',
         recipient_phone: customer.phone || '0900000000',
         shipping_address: DELIVERY_ADDRESSES[i % DELIVERY_ADDRESSES.length],
@@ -409,6 +423,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         delivering_at: deliveringAt,
         shipped_at: shippedAt,
         cancelled_at: cancelledAt,
+        pending_compensations: status === OrderStatus.CANCELLED ? [] : null,
         packing_proof_urls:
           status === OrderStatus.DELIVERING || status === OrderStatus.SHIPPED
             ? [i % 2 === 0 ? MEDIA.proofs.packing1 : MEDIA.proofs.packing2]
@@ -653,6 +668,10 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
       await fspRepo.createQueryBuilder().insert().into(FlashSalePurchase).values(chunk).orIgnore().execute();
     }
 
+    for (const chunk of chunkArray(comboPurchasesDraft, 100)) {
+      await em.createQueryBuilder().insert().into(ComboPurchase).values(chunk).orIgnore().execute();
+    }
+
     // used_count không được nhỏ hơn số lượt dùng thật trong voucher_usages
     if (voucherUsagesDraft.length > 0) {
       await em.query(
@@ -678,6 +697,14 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
       skipped: 0,
       total: await fspRepo.count(),
       notes: 'Đủ RESERVED và RELEASED khớp 100% với orders',
+    });
+    ctx.reports.push({
+      database: 'csm_discount',
+      table: 'combo_purchases',
+      created: comboPurchasesDraft.length,
+      skipped: 0,
+      total: await em.getRepository(ComboPurchase).count(),
+      notes: 'Khớp các dòng COMBO trong order_items',
     });
   });
 

@@ -1665,12 +1665,12 @@ async function runSuite() {
     }
   );
 
-  // 7.1c POST /payments/create: chủ đơn gọi -> 201 Created
+  // 7.1e POST /payments/create cho đơn COD: khách trả khi nhận hàng nên không mở cổng thanh toán -> 400
   await testCase(
-    '1. (Create Payment [1.3]): POST /payments/create bằng chính chủ đơn -> Thành công 201 Created',
+    '1. (Create Payment [1.5]): POST /payments/create cho đơn COD -> Từ chối 400 Bad Request',
     {
-      expectedStatus: 201,
-      assertFn: (d) => d.success === true && !!d.paymentUrl && !!d.token,
+      expectedStatus: 400,
+      assertFn: (d) => d.statusCode === 400,
     },
     async () => {
       return await axios.post(
@@ -1681,26 +1681,6 @@ async function runSuite() {
           method: 'MOMO',
         },
         { headers: { Authorization: `Bearer ${customerAccessToken}` } }
-      );
-    }
-  );
-
-  // 7.1d POST /payments/create: ADMIN gọi -> 201 Created
-  await testCase(
-    '1. (Create Payment [1.4]): POST /payments/create bằng token ADMIN -> Thành công 201 Created',
-    {
-      expectedStatus: 201,
-      assertFn: (d) => d.success === true && !!d.paymentUrl && !!d.token,
-    },
-    async () => {
-      return await axios.post(
-        `${BASE_URL}/payments/create`,
-        {
-          orderId: csmOrderCodId,
-          amount: 35000,
-          method: 'MOMO',
-        },
-        { headers: { Authorization: `Bearer ${adminAccessToken}` } }
       );
     }
   );
@@ -1736,6 +1716,46 @@ async function runSuite() {
       );
       orderOnlineId = res.data.orderId;
       return res;
+    }
+  );
+
+  // 7.1c POST /payments/create: chủ đơn gọi -> 201 Created
+  await testCase(
+    '1. (Create Payment [1.3]): POST /payments/create bằng chính chủ đơn -> Thành công 201 Created',
+    {
+      expectedStatus: 201,
+      assertFn: (d) => d.success === true && !!d.paymentUrl && !!d.token,
+    },
+    async () => {
+      return await axios.post(
+        `${BASE_URL}/payments/create`,
+        {
+          orderId: orderOnlineId,
+          amount: 35000,
+          method: 'MOMO',
+        },
+        { headers: { Authorization: `Bearer ${customerAccessToken}` } }
+      );
+    }
+  );
+
+  // 7.1d POST /payments/create: ADMIN gọi -> 201 Created
+  await testCase(
+    '1. (Create Payment [1.4]): POST /payments/create bằng token ADMIN -> Thành công 201 Created',
+    {
+      expectedStatus: 201,
+      assertFn: (d) => d.success === true && !!d.paymentUrl && !!d.token,
+    },
+    async () => {
+      return await axios.post(
+        `${BASE_URL}/payments/create`,
+        {
+          orderId: orderOnlineId,
+          amount: 35000,
+          method: 'MOMO',
+        },
+        { headers: { Authorization: `Bearer ${adminAccessToken}` } }
+      );
     }
   );
 
