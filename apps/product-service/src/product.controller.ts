@@ -180,25 +180,27 @@ export class ProductController {
     return items.map((i) => i.product_id);
   }
 
+  /** Có `wishlisted` thì đặt đúng trạng thái đó (gọi lại nhiều lần vẫn đúng); không có thì đảo trạng thái. */
   @Post('products/:id/wishlist')
-  async toggleWishlist(@Param('id') id: string, @Req() req: any) {
+  async toggleWishlist(@Param('id') id: string, @Req() req: any, @Body() body?: { wishlisted?: boolean }) {
     const userId = req?.headers?.['x-user-id'];
     if (!userId || !this.wishlistRepository) {
       return { wishlisted: false, productId: id };
     }
-    const existing = await this.wishlistRepository.findOne({
-      where: { user_id: String(userId), product_id: String(id) },
-    });
-    if (existing) {
-      await this.wishlistRepository.remove(existing);
-      return { wishlisted: false, productId: id };
+    const key = { user_id: String(userId), product_id: String(id) };
+    const wishlisted =
+      typeof body?.wishlisted === 'boolean' ? body.wishlisted : !(await this.wishlistRepository.findOne({ where: key }));
+
+    if (!wishlisted) {
+      await this.wishlistRepository.delete(key);
+      return { wishlisted, productId: id };
     }
-    const created = this.wishlistRepository.create({
-      user_id: String(userId),
-      product_id: String(id),
-    });
-    await this.wishlistRepository.save(created);
-    return { wishlisted: true, productId: id };
+    if (!(await this.productRepository.findOne({ where: { id } }))) {
+      throw new NotFoundException('Không tìm thấy sản phẩm');
+    }
+    // Bấm nhanh hai lần có thể thêm trùng: khoá duy nhất user + sản phẩm giữ một dòng
+    await this.wishlistRepository.upsert(key, ['user_id', 'product_id']);
+    return { wishlisted, productId: id };
   }
 
   @Roles('ADMIN', 'BRANCH_MANAGER')

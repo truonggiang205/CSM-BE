@@ -2,6 +2,7 @@ import { CashRemittance } from '../../../apps/order-service/src/entities/cash-re
 import { Order, OrderStatus } from '../../../apps/order-service/src/entities/order.entity';
 import { OrderItem } from '../../../apps/order-service/src/entities/order-item.entity';
 import { OrderReview } from '../../../apps/order-service/src/entities/order-review.entity';
+import { ProductReview } from '../../../apps/order-service/src/entities/product-review.entity';
 import { OutboxEvent, OutboxStatus } from '../../../apps/order-service/src/entities/outbox-event.entity';
 import { StoreSetting } from '../../../apps/order-service/src/entities/store-setting.entity';
 import { VoucherUsage, UsageStatus } from '../../../apps/discount-service/src/entities/voucher-usage.entity';
@@ -18,6 +19,8 @@ import {
   pickOne,
   pickWeighted,
   randInt,
+  createRng,
+  PRODUCT_REVIEW_COMMENTS_BY_RATING,
   REVIEW_COMMENTS_BY_RATING,
 } from '../generators';
 import { SeedContext } from '../types';
@@ -77,6 +80,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
     const orderRepo = em.getRepository(Order);
     const itemRepo = em.getRepository(OrderItem);
     const reviewRepo = em.getRepository(OrderReview);
+    const productReviewRepo = em.getRepository(ProductReview);
     const outboxRepo = em.getRepository(OutboxEvent);
 
     // 1. StoreSetting (singleton id = 'default')
@@ -514,6 +518,13 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
       await outboxRepo.createQueryBuilder().insert().into(OutboxEvent).values(chunk).orIgnore().execute();
     }
 
+    /** Cửa hàng trả lời đánh giá đầu tiên và các đánh giá thấp; đánh giá còn lại để admin thử trả lời */
+    const storeReply = (replied: boolean, at: Date) => ({
+      admin_reply: replied ? 'CSM cảm ơn bạn đã góp ý, cửa hàng đã ghi nhận để phục vụ tốt hơn.' : null,
+      replied_at: replied ? at : null,
+      replied_by: replied ? admin.email : null,
+    });
+
     // 3. OrderReviews trên các đơn SHIPPED (phân bố điểm thực tế: 5★ 55%, 4★ 25%, 3★ 12%, 2★ 5%, 1★ 3%)
     const existingReviewOrderIds = new Set((await reviewRepo.find({ select: ['order_id'] })).map((r) => r.order_id));
     const reviewsToInsert: Array<Partial<OrderReview>> = [];
@@ -527,6 +538,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         { value: 2, weight: 5 },
         { value: 1, weight: 3 },
       ]);
+      const createdAt = new Date(Math.min(Date.now(), target.createdAt.getTime() + 2 * HOUR));
       reviewsToInsert.push({
         id: seedUuid(`review:${target.orderId}`),
         order_id: target.orderId,
@@ -535,12 +547,61 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         rating,
         comment: pickOne(rng, REVIEW_COMMENTS_BY_RATING[rating]),
         purchased_item: i % 6 === 0 ? null : target.firstItemName,
-        created_at: new Date(Math.min(Date.now(), target.createdAt.getTime() + 2 * HOUR)),
+        ...storeReply(i === 0 || rating <= 2, createdAt),
+        created_at: createdAt,
       });
     }
     for (const chunk of chunkArray(reviewsToInsert, 80)) {
       await reviewRepo.createQueryBuilder().insert().into(OrderReview).values(chunk).orIgnore().execute();
     }
+
+    // 4. ProductReviews: món lẻ đầu tiên của các đơn SHIPPED, mỗi khách một đánh giá cho mỗi sản phẩm.
+    // Bộ sinh ngẫu nhiên riêng để không làm đổi dữ liệu của các bước sau.
+    const productRng = createRng(20260112);
+    const firstProductByOrder = new Map<string, Partial<OrderItem>>();
+    for (const item of itemsToInsert) {
+      const orderId = (item.order as Order).id;
+      if (item.item_type !== 'COMBO' && !firstProductByOrder.has(orderId)) firstProductByOrder.set(orderId, item);
+    }
+    const reviewedPairs = new Set<string>();
+    const productReviewsToInsert: Array<Partial<ProductReview>> = [];
+    for (const target of shippedForReview) {
+      const item = firstProductByOrder.get(target.orderId);
+      const pair = `${target.userId}:${item?.product_id}`;
+      if (!item || reviewedPairs.has(pair) || productReviewsToInsert.length >= profile.reviewCount) continue;
+      reviewedPairs.add(pair);
+      const rating = pickWeighted(productRng, [
+        { value: 5, weight: 50 },
+        { value: 4, weight: 28 },
+        { value: 3, weight: 13 },
+        { value: 2, weight: 6 },
+        { value: 1, weight: 3 },
+      ]);
+      const createdAt = new Date(Math.min(Date.now(), target.createdAt.getTime() + 24 * HOUR));
+      productReviewsToInsert.push({
+        id: seedUuid(`product-review:${pair}`),
+        product_id: item.product_id,
+        product_name: item.product_name_snapshot,
+        user_id: target.userId,
+        order_id: target.orderId,
+        customer_name: target.userName,
+        rating,
+        comment: pickOne(productRng, PRODUCT_REVIEW_COMMENTS_BY_RATING[rating]),
+        ...storeReply(productReviewsToInsert.length === 0 || rating <= 2, createdAt),
+        created_at: createdAt,
+      });
+    }
+    for (const chunk of chunkArray(productReviewsToInsert, 80)) {
+      await productReviewRepo.createQueryBuilder().insert().into(ProductReview).values(chunk).orIgnore().execute();
+    }
+    ctx.reports.push({
+      database: 'csm_order',
+      table: 'product_reviews',
+      created: productReviewsToInsert.length,
+      skipped: 0,
+      total: await productReviewRepo.count(),
+      notes: 'Đánh giá theo sản phẩm của khách đã nhận hàng, đánh giá thấp có câu trả lời của cửa hàng',
+    });
 
     const seededIds = new Set(Array.from({ length: profile.orderCount }, (_, i) => seedUuid(`order:v2:${i}`)));
     const allOrders = await orderRepo.find({ order: { created_at: 'DESC' } });

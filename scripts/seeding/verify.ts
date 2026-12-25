@@ -28,6 +28,7 @@ const SEEDED_TABLES: TableSpec[] = [
   { dsKey: 'order', dbName: 'csm_order', table: 'cash_remittances' },
   { dsKey: 'order', dbName: 'csm_order', table: 'order_items' },
   { dsKey: 'order', dbName: 'csm_order', table: 'order_reviews' },
+  { dsKey: 'order', dbName: 'csm_order', table: 'product_reviews' },
   { dsKey: 'order', dbName: 'csm_order', table: 'outbox_events' },
   { dsKey: 'discount', dbName: 'csm_discount', table: 'vouchers' },
   { dsKey: 'discount', dbName: 'csm_discount', table: 'voucher_usages' },
