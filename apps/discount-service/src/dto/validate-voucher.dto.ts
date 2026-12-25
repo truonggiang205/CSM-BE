@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsNotEmpty, IsNumber, IsOptional, IsString, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min, ValidateNested } from 'class-validator';
 
 /** Món lẻ trong giỏ (không gồm combo), để tính voucher theo sản phẩm / nhóm sản phẩm. */
 export class ValidateVoucherItemDto {
@@ -17,11 +17,7 @@ export class ValidateVoucherItemDto {
   amount: number;
 }
 
-export class ValidateVoucherDto {
-  @IsString()
-  @IsNotEmpty({ message: 'Mã voucher không được để trống' })
-  code: string;
-
+class VoucherCartDto {
   @IsNumber()
   @Min(0, { message: 'Giá trị đơn hàng phải lớn hơn hoặc bằng 0' })
   orderValue: number;
@@ -41,4 +37,20 @@ export class ValidateVoucherDto {
   @Type(() => ValidateVoucherItemDto)
   @IsOptional()
   items?: ValidateVoucherItemDto[];
+}
+
+
+export class ValidateVoucherDto extends VoucherCartDto {
+  @IsString()
+  @IsNotEmpty({ message: 'Mã voucher không được để trống' })
+  code: string;
+}
+
+/** Kiểm tra nhiều mã cho cùng một giỏ hàng */
+export class ValidateVoucherCartDto extends VoucherCartDto {
+  @IsArray()
+  @ArrayMaxSize(10, { message: 'Mỗi lần kiểm tra tối đa 10 mã' })
+  @IsString({ each: true })
+  @MaxLength(50, { each: true, message: 'Mã voucher tối đa 50 ký tự' })
+  codes: string[];
 }

@@ -25,6 +25,8 @@ const getPaymentTimeoutMinutes = () => {
   const n = Number(process.env.ORDER_PAYMENT_TIMEOUT_MINUTES);
   return Number.isFinite(n) && n > 0 ? n : 15;
 };
+/** Phương thức đi qua cổng VNPay thật khi đã cấu hình; không được trả bằng trang mô phỏng */
+const isVnpayMethod = (method: unknown) => ['ATM', 'VNPAY'].includes(String(method || '').toUpperCase());
 const PAID_STATUSES = ['PAID', 'DELIVERING', 'SHIPPED'];
 
 /** Trang HTML nhỏ chuyển hướng về frontend (dùng thay cho 302 vì API Gateway tự đi theo redirect của axios). */
@@ -100,6 +102,7 @@ export class PaymentController {
     const internalSecret = getInternalSecret();
     const isInternalCall = Boolean(internalSecret && req.headers['x-internal-secret'] === internalSecret);
 
+    let method = String(body.method || '').toUpperCase();
     if (!isInternalCall) {
       let userId = req.headers['x-user-id'] as string;
       let userRole = req.headers['x-user-role'] as string;
@@ -135,16 +138,19 @@ export class PaymentController {
       } else if (userRole !== 'ADMIN' && userRole !== 'SYSTEM' && order.user_id !== userId) {
         throw new HttpException('Bạn không có quyền tạo thanh toán cho đơn hàng này', HttpStatus.FORBIDDEN);
       }
+
+      // Phương thức lấy từ đơn: tin giá trị client gửi thì đơn ATM trả được bằng trang mô phỏng MoMo
+      method = String(order.payment_method || '').toUpperCase();
+      this.assertPayable(order);
     }
 
     // Cổng VNPay thật (sandbox): dùng cho phương thức ATM / VNPAY khi đã cấu hình VNPAY_TMN_CODE + VNPAY_HASH_SECRET
-    const method = String(body.method || '').toUpperCase();
     const vnpayConfig = getVnpayConfig();
-    if (vnpayConfig && (method === 'ATM' || method === 'VNPAY')) {
+    if (vnpayConfig && isVnpayMethod(method)) {
       return this.createVnpayPayment(vnpayConfig, body, req);
     }
 
-    console.log(`[PaymentService] Yêu cầu tạo thanh toán cho Order: ${body.orderId}, Method: ${body.method}`);
+    console.log(`[PaymentService] Yêu cầu tạo thanh toán cho Order: ${body.orderId}, Method: ${method}`);
 
     // Ký token JWT mô phỏng thanh toán riêng biệt, hết hạn sau 10 phút
     const simulationToken = jwt.sign(
@@ -157,9 +163,9 @@ export class PaymentController {
     const paymentUrl = `${getPublicGatewayUrl()}/api/v1/payments/simulate-success/${body.orderId}?token=${simulationToken}`;
 
     let externalMockUrl = '';
-    if (body.method === 'MOMO') {
+    if (method === 'MOMO') {
       externalMockUrl = `https://test-payment.momo.vn/v2/gateway/pay?orderId=${body.orderId}&amount=${body.amount}`;
-    } else if (body.method === 'ATM') {
+    } else if (method === 'ATM') {
       externalMockUrl = `https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_Amount=${body.amount * 100}&vnp_TxnRef=${body.orderId}`;
     }
 
@@ -359,6 +365,16 @@ export class PaymentController {
     };
   }
 
+  /** Chỉ đơn online đang chờ thanh toán mới được mở cổng thanh toán */
+  private assertPayable(order: any) {
+    if (String(order.payment_method || '').toUpperCase() === 'COD') {
+      throw new HttpException('Không thể thanh toán trực tuyến cho đơn hàng COD', HttpStatus.BAD_REQUEST);
+    }
+    if (order.status !== 'PENDING') {
+      throw new HttpException(`Đơn hàng đang ở trạng thái ${order.status}, không thể thanh toán`, HttpStatus.BAD_REQUEST);
+    }
+  }
+
   private async fetchOrder(orderId: string): Promise<any | null> {
     try {
       const orderRes = await axios.get(`${getOrderServiceUrl()}/orders/${encodeURIComponent(orderId)}`, {
@@ -393,12 +409,7 @@ export class PaymentController {
     if (!order) {
       throw new HttpException(`Không tìm thấy đơn hàng ${body.orderId}`, HttpStatus.NOT_FOUND);
     }
-    if (String(order.payment_method || '').toUpperCase() === 'COD') {
-      throw new HttpException('Không thể thanh toán trực tuyến cho đơn hàng COD', HttpStatus.BAD_REQUEST);
-    }
-    if (order.status !== 'PENDING') {
-      throw new HttpException(`Đơn hàng đang ở trạng thái ${order.status}, không thể thanh toán`, HttpStatus.BAD_REQUEST);
-    }
+    this.assertPayable(order);
     const amount = Math.round(Number(order.total_amount));
     if (!Number.isFinite(amount) || amount <= 0) {
       throw new HttpException('Số tiền đơn hàng không hợp lệ', HttpStatus.BAD_REQUEST);
@@ -533,6 +544,18 @@ export class PaymentController {
     return this.ledger.list({ orderId, status: status as PaymentStatus | undefined, branchId });
   }
 
+  /** Khách xem tiền của đơn đã huỷ đang chờ hoàn hay đã hoàn. Đơn của người khác trả 404. */
+  @Get('my/:orderId/refund')
+  async getMyRefund(@Param('orderId') orderId: string, @Req() req: Request) {
+    const userId = String(req.headers['x-user-id'] || '');
+    if (!userId) throw new HttpException('Yêu cầu xác thực tài khoản (JWT)', HttpStatus.UNAUTHORIZED);
+    const order = await this.fetchOrder(orderId);
+    if (!order || order.user_id !== userId) {
+      throw new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND);
+    }
+    return this.ledger.refundSummary(orderId);
+  }
+
   /** Quản lý xác nhận đã hoàn tiền cho khách (việc chuyển tiền thực hiện trên cổng thanh toán hoặc ngân hàng) */
   @Post('transactions/:id/refunded')
   @HttpCode(HttpStatus.OK)
@@ -582,6 +605,10 @@ export class PaymentController {
     const paymentMethod = (order.payment_method || order.paymentMethod || '').toUpperCase();
     if (paymentMethod === 'COD') {
       throw new HttpException('Không thể thanh toán trực tuyến cho đơn hàng COD', HttpStatus.BAD_REQUEST);
+    }
+
+    if (getVnpayConfig() && isVnpayMethod(paymentMethod)) {
+      throw new HttpException('Đơn hàng này phải thanh toán qua cổng VNPay', HttpStatus.BAD_REQUEST);
     }
 
     // 3. Kiểm tra trạng thái huỷ: từ chối 400

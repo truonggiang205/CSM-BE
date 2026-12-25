@@ -182,6 +182,21 @@ export class PaymentLedgerService implements OnModuleInit, OnModuleDestroy {
     return Boolean(result.affected);
   }
 
+  /** Tiền cần hoàn của một đơn. Còn giao dịch chưa hoàn thì tính là đang chờ, kể cả khi giao dịch khác đã hoàn. */
+  async refundSummary(orderId: string) {
+    const rows = await this.payments.find({
+      where: { order_id: orderId, status: In([PaymentStatus.REFUND_REQUIRED, PaymentStatus.REFUNDED]) },
+      order: { created_at: 'DESC' },
+    });
+    const waiting = rows.filter((p) => p.status === PaymentStatus.REFUND_REQUIRED);
+    const shown = waiting.length > 0 ? waiting : rows;
+    return {
+      status: shown[0]?.status ?? null,
+      amount: shown.reduce((sum, p) => sum + Number(p.amount), 0),
+      refundedAt: waiting.length > 0 ? null : (rows[0]?.refunded_at ?? null),
+    };
+  }
+
   findById(id: string) {
     return this.payments.findOne({ where: { id } });
   }

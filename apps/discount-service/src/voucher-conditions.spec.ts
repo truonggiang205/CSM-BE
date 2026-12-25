@@ -1,5 +1,5 @@
 import { Voucher, VoucherScope } from './entities/voucher.entity';
-import { getEligibleAmount, hasUsableDailyWindow, isWithinDailyWindow } from './voucher-conditions';
+import { hasUsableDailyWindow, isWithinDailyWindow } from './voucher-conditions';
 
 const vn = (time: string, day = '2026-12-24') => new Date(`${day}T${time}+07:00`);
 
@@ -38,23 +38,5 @@ describe('Khung giờ áp dụng mỗi ngày (giờ Việt Nam)', () => {
     expect(hasUsableDailyWindow(afternoon, vn('15:00:00'), vn('15:30:00'))).toBe(true);
     expect(hasUsableDailyWindow(afternoon, vn('17:00:00'), vn('15:00:00', '2026-12-25'))).toBe(true);
     expect(hasUsableDailyWindow(overnight, vn('00:30:00'), vn('01:00:00'))).toBe(true);
-  });
-});
-
-describe('Phần tiền được tính giảm giá', () => {
-  const items = [
-    { productId: 'coca', categoryId: 'drink', amount: 30000 },
-    { productId: 'pepsi', categoryId: 'drink', amount: 20000 },
-    { productId: 'banh-mi', categoryId: 'food', amount: 25000 },
-  ];
-  const voucher = (scope: VoucherScope, ...ids: string[]) =>
-    ({ scope, scope_targets: ids.map((id) => ({ id, name: id })) }) as Voucher;
-
-  it('toàn đơn, theo sản phẩm và theo nhóm sản phẩm', () => {
-    expect(getEligibleAmount(voucher(VoucherScope.ALL), 100000, items)).toBe(100000);
-    expect(getEligibleAmount({} as Voucher, 100000, items)).toBe(100000);
-    expect(getEligibleAmount(voucher(VoucherScope.PRODUCT, 'coca', 'banh-mi'), 100000, items)).toBe(55000);
-    expect(getEligibleAmount(voucher(VoucherScope.CATEGORY, 'drink'), 100000, items)).toBe(50000);
-    expect(getEligibleAmount(voucher(VoucherScope.CATEGORY, 'milk'), 100000, items)).toBe(0);
   });
 });

@@ -95,7 +95,32 @@ describe('Đặt combo: giữ suất trước, hoàn suất khi đơn lỗi (FE#
     const reserveIdx = calls.findIndex((u) => u.includes('/inventory/reserve-stock'));
     expect(claimIdx).toBeGreaterThanOrEqual(0);
     expect(claimIdx).toBeLessThan(reserveIdx);
-    expect(rollbackBody).toEqual({ combos: [{ comboId: 'combo-1', quantity: 1 }] });
+    // Trả theo mã đơn: discount-service biết đơn này đang giữ bao nhiêu suất
+    expect(rollbackBody).toEqual({ orderId: expect.any(String) });
+  });
+
+  it('Một món trong combo đã ngừng bán -> từ chối, không giữ suất và không giữ kho', async () => {
+    mockedAxios.get.mockImplementation(async (url: string) => {
+      if (url.includes('/branches/')) return { data: { id: 'br-01' } } as any;
+      if (url.includes('/combos/')) return { data: comboData } as any;
+      return { data: { id: 'p', name: 'Cà phê', is_active: !url.endsWith('/products/p2') } } as any;
+    });
+    mockedAxios.post.mockImplementation(async (url: string) => {
+      calls.push(url);
+      return { data: { success: true } } as any;
+    });
+    await expect(controller.createOrder(req, dto)).rejects.toMatchObject({ status: HttpStatus.BAD_REQUEST });
+    expect(calls).toEqual([]);
+  });
+
+  it('Cùng một combo gửi thành nhiều dòng -> gộp lại rồi mới giữ suất', async () => {
+    mockedAxios.post.mockResolvedValue({ data: { success: true } } as any);
+    await controller.createOrder(req, {
+      ...dto,
+      combos: [{ comboId: 'combo-1', quantity: 1 }, { comboId: 'combo-1', quantity: 1 }],
+    }).catch(() => undefined);
+    // Combo chỉ còn 1 suất nên 2 dòng cộng lại phải bị từ chối
+    expect(orderRepository.save).not.toHaveBeenCalled();
   });
 
   it('Đặt thành công -> không gọi record-purchase nữa (suất đã tính lúc giữ)', async () => {

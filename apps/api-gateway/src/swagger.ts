@@ -842,6 +842,120 @@ export function setupSwagger(app: INestApplication): void {
       },
     },
 
+    '/api/v1/orders/reviews/public/products': {
+      get: {
+        tags: ['5. Orders'],
+        summary: 'Điểm trung bình và số đánh giá của từng sản phẩm (công khai)',
+        responses: { 200: { description: 'Danh sách { productId, average, count }' } },
+      },
+    },
+
+    '/api/v1/orders/reviews/public/products/{productId}': {
+      get: {
+        tags: ['5. Orders'],
+        summary: 'Đánh giá đang hiện của một sản phẩm (công khai)',
+        parameters: [
+          { name: 'productId', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'page', in: 'query', schema: { type: 'integer', default: 1 } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', default: 5, maximum: 100 } },
+          { name: 'rating', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 5 } },
+        ],
+        responses: { 200: { description: 'Điểm trung bình, số lượng theo mức sao và danh sách có phân trang' } },
+      },
+    },
+
+    '/api/v1/orders/reviews/my': {
+      get: {
+        tags: ['5. Orders'],
+        summary: 'Các đánh giá sản phẩm của tôi',
+        security: [{ BearerAuth: [] }],
+        responses: { 200: { description: 'Danh sách đánh giá' }, 401: { description: 'Chưa đăng nhập' } },
+      },
+    },
+
+    '/api/v1/orders/reviews/my/{productId}': {
+      get: {
+        tags: ['5. Orders'],
+        summary: 'Tôi có được đánh giá sản phẩm này không, và đánh giá đã viết',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'productId', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: '{ canReview, review }' }, 401: { description: 'Chưa đăng nhập' } },
+      },
+      put: {
+        tags: ['5. Orders'],
+        summary: 'Viết hoặc sửa đánh giá sản phẩm đã nhận',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'productId', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['rating', 'comment'],
+                properties: {
+                  rating: { type: 'integer', minimum: 1, maximum: 5, example: 5 },
+                  comment: { type: 'string', maxLength: 1000 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Đánh giá đã lưu' },
+          403: { description: 'Khách chưa có đơn đã giao chứa sản phẩm này' },
+        },
+      },
+    },
+
+    '/api/v1/orders/reviews/admin': {
+      get: {
+        tags: ['5. Orders'],
+        summary: 'Danh sách đánh giá để kiểm duyệt (chỉ ADMIN)',
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'type', in: 'query', schema: { type: 'string', enum: ['PRODUCT', 'ORDER'], default: 'PRODUCT' } },
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['VISIBLE', 'HIDDEN', 'UNREPLIED'] } },
+          { name: 'rating', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 5 } },
+          { name: 'search', in: 'query', schema: { type: 'string' } },
+          { name: 'page', in: 'query', schema: { type: 'integer', default: 1 } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', default: 10, maximum: 100 } },
+        ],
+        responses: { 200: { description: 'Danh sách có phân trang' }, 403: { description: 'Không đủ quyền hạn' } },
+      },
+    },
+
+    '/api/v1/orders/reviews/admin/{type}/{id}': {
+      patch: {
+        tags: ['5. Orders'],
+        summary: 'Ẩn, hiện lại hoặc trả lời đánh giá (chỉ ADMIN)',
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'type', in: 'path', required: true, schema: { type: 'string', enum: ['PRODUCT', 'ORDER'] } },
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  isHidden: { type: 'boolean' },
+                  reply: { type: 'string', maxLength: 1000, description: 'Chuỗi rỗng = xoá câu trả lời' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Đánh giá sau khi cập nhật' },
+          403: { description: 'Không đủ quyền hạn' },
+          404: { description: 'Không tìm thấy đánh giá' },
+        },
+      },
+    },
+
     '/api/v1/orders/my': {
       get: {
         tags: ['5. Orders'],

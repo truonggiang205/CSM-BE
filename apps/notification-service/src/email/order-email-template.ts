@@ -120,6 +120,7 @@ function dateTime(value?: string | null): string | null {
 export function paymentStateLabel(type: string, order: OrderDetail): string | null {
   if (type === 'ORDER_CANCELLED') return null;
   if (type === 'ORDER_PAID' || type === 'ORDER_SHIPPED') return 'Đã thanh toán';
+  if (Number(order.total_amount) === 0) return 'Không cần thanh toán (0đ)';
   const isCod = (order.payment_method || 'COD').toUpperCase() === 'COD';
   if (isCod) return type === 'ORDER_DELIVERING' && order.paid_at ? 'Đã thanh toán' : 'Chưa thu, trả khi nhận hàng';
   return type === 'ORDER_CREATED' ? 'Chờ thanh toán' : 'Đã thanh toán';

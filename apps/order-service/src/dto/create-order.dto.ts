@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsString, IsArray, ValidateNested, IsNumber, IsInt, Min, Max, IsOptional, IsEnum, Length, MaxLength, Matches } from 'class-validator';
+import { ArrayMaxSize, IsNotEmpty, IsString, IsArray, ValidateNested, IsNumber, IsInt, Min, Max, IsOptional, IsEnum, Length, MaxLength, Matches } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { OrderStatus } from '../entities/order.entity';
 
@@ -84,6 +84,20 @@ export class CreateOrderDto {
   @IsOptional()
   @IsString()
   voucherCode?: string;
+
+  /** Nhiều mã cho một đơn; có trường này thì bỏ qua voucherCode */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(4, { message: 'Mỗi đơn dùng tối đa 4 mã giảm giá' })
+  @IsString({ each: true })
+  @MaxLength(50, { each: true, message: 'Mã giảm giá tối đa 50 ký tự' })
+  voucherCodes?: string[];
+
+  /** Tổng tiền khách đang nhìn thấy. Có gửi thì server từ chối (409) khi tổng thật đã khác. */
+  @IsOptional()
+  @IsNumber({}, { message: 'Tổng tiền dự kiến không hợp lệ' })
+  @Min(0, { message: 'Tổng tiền dự kiến không hợp lệ' })
+  expectedTotal?: number;
 }
 
 export class UpdateOrderStatusDto {

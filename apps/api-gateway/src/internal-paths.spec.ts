@@ -1,4 +1,4 @@
-import { isInternalOnlyPath, isPublicEndpoint } from './proxy.controller';
+import { isIdentityAwareEndpoint, isInternalOnlyPath, isPublicEndpoint } from './proxy.controller';
 
 describe('API Gateway chặn endpoint nội bộ', () => {
   it.each([
@@ -29,4 +29,17 @@ describe('API Gateway cho khách chưa đăng nhập xem trang Ưu đãi', () =>
   );
 
   it('chỉ mở phương thức GET', () => expect(isPublicEndpoint('POST', 'discounts/today-deals')).toBe(false));
+});
+
+describe('API Gateway với token hết hạn ở đường dẫn công khai', () => {
+  it.each(['/api/v1/vouchers', '/api/v1/discounts/vouchers/validate', '/api/v1/spin-wheel/status', '/api/v1/flash-sales/current/quota'])(
+    '%s phụ thuộc người gọi nên phải báo 401 để làm mới phiên',
+    (path) => expect(isIdentityAwareEndpoint(path)).toBe(true),
+  );
+
+  it('danh sách đầy đủ của admin (?all=true) cũng vậy, còn danh mục công khai thì vẫn xem được', () => {
+    expect(isIdentityAwareEndpoint('/api/v1/combos', { all: 'true' })).toBe(true);
+    expect(isIdentityAwareEndpoint('/api/v1/combos')).toBe(false);
+    expect(isIdentityAwareEndpoint('/api/v1/products')).toBe(false);
+  });
 });

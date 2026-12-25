@@ -296,12 +296,21 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       );
     });
 
-    it('CUSTOMER huỷ đơn COD đã CONFIRMED (chưa giao) -> Cho phép', async () => {
+    it('CUSTOMER huỷ đơn COD đã CONFIRMED -> 403, cửa hàng đã nhận đơn', async () => {
       currentOrder.status = OrderStatus.CONFIRMED;
       const mockReq = { user: { id: 'usr-customer-01', role: 'CUSTOMER' }, headers: {} };
+      await expect(
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, mockReq),
+      ).rejects.toMatchObject({ status: HttpStatus.FORBIDDEN });
+      expect(currentOrder.status).toBe(OrderStatus.CONFIRMED);
+      expect(mockedAxios.post).not.toHaveBeenCalled();
+    });
+
+    it('Quản lý huỷ đơn COD đã CONFIRMED -> kho đã trừ nên phải hoàn kho, không phải nhả hàng', async () => {
+      currentOrder.status = OrderStatus.CONFIRMED;
+      const mockReq = { user: { id: 'mgr-01', role: 'BRANCH_MANAGER', branch_id: 'br-01' }, headers: {} };
       const res = await orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, mockReq);
       expect(res.status).toBe(OrderStatus.CANCELLED);
-      // Kho đã bị trừ khi CONFIRMED -> phải hoàn kho (không phải release-stock)
       expect(mockedAxios.post).toHaveBeenCalledWith(
         expect.stringContaining('/inventory/return-stock'),
         expect.objectContaining({ referenceId: 'order-sm-01' }),
@@ -320,7 +329,7 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       await expect(
         orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, mockReq),
       ).rejects.toThrow(
-        new HttpException('Khách hàng chỉ có quyền huỷ đơn hàng khi đơn chưa được giao', HttpStatus.FORBIDDEN),
+        new HttpException('Cửa hàng đã nhận đơn nên bạn không thể tự huỷ, vui lòng liên hệ cửa hàng', HttpStatus.FORBIDDEN),
       );
     });
 
@@ -482,7 +491,7 @@ describe('Order Service State Machine Test (May trang thai don hang)', () => {
       currentOrder.status = OrderStatus.PAID;
       orderRepository.findOne.mockResolvedValueOnce(stale);
       await expect(
-        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, customerReq),
+        orderController.updateOrderStatus('order-sm-01', { status: OrderStatus.CANCELLED }, { user: { id: 'admin-1', role: 'ADMIN' }, headers: {} }),
       ).rejects.toMatchObject({ status: HttpStatus.CONFLICT });
       expect(currentOrder.status).toBe(OrderStatus.PAID);
       expect(mockedAxios.post).not.toHaveBeenCalled();

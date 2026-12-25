@@ -1,14 +1,16 @@
 import { CashRemittance } from '../../../apps/order-service/src/entities/cash-remittance.entity';
-import { Order, OrderStatus } from '../../../apps/order-service/src/entities/order.entity';
+import { AppliedVoucher, Order, OrderStatus } from '../../../apps/order-service/src/entities/order.entity';
 import { OrderItem } from '../../../apps/order-service/src/entities/order-item.entity';
 import { OrderReview } from '../../../apps/order-service/src/entities/order-review.entity';
+import { ProductReview } from '../../../apps/order-service/src/entities/product-review.entity';
 import { OutboxEvent, OutboxStatus } from '../../../apps/order-service/src/entities/outbox-event.entity';
 import { StoreSetting } from '../../../apps/order-service/src/entities/store-setting.entity';
 import { VoucherUsage, UsageStatus } from '../../../apps/discount-service/src/entities/voucher-usage.entity';
 import { FlashSalePurchase, FlashSalePurchaseStatus } from '../../../apps/discount-service/src/entities/flash-sale-purchase.entity';
+import { ComboPurchase, ComboPurchaseStatus } from '../../../apps/discount-service/src/entities/combo-purchase.entity';
 import { StockTransaction, TransactionType } from '../../../apps/inventory-service/src/entities/stock-transaction.entity';
 import { Payment, PaymentStatus } from '../../../apps/payment-service/src/entities/payment.entity';
-import { Voucher } from '../../../apps/discount-service/src/entities/voucher.entity';
+import { Voucher, VoucherScope } from '../../../apps/discount-service/src/entities/voucher.entity';
 import { MEDIA, seedUuid } from '../config';
 import {
   chunkArray,
@@ -18,6 +20,8 @@ import {
   pickOne,
   pickWeighted,
   randInt,
+  createRng,
+  PRODUCT_REVIEW_COMMENTS_BY_RATING,
   REVIEW_COMMENTS_BY_RATING,
 } from '../generators';
 import { SeedContext } from '../types';
@@ -48,14 +52,17 @@ function computeDiscount(voucher: Voucher, subtotal: number, shippingFee: number
   const value = Number(voucher.discount_value);
   if (voucher.is_freeship) return Math.min(value, shippingFee);
   if (voucher.discount_type === 'FIXED_AMOUNT') return Math.min(value, subtotal);
-  const percent = Math.round((subtotal * value) / 100);
+  const percent = Math.floor((subtotal * value) / 100);
   return Math.min(percent, Number(voucher.max_discount_amount) || percent, subtotal);
 }
 
 export async function seedOrderModule(ctx: SeedContext): Promise<void> {
   const { profile, rng } = ctx;
   const admin = ctx.usersByEmail.get('admin@csm.vn')!;
-  const activeVouchers = Array.from(ctx.vouchersByCode.values()).filter((v) => v.is_active && !v.owner_user_id);
+  const activeVouchers = Array.from(ctx.vouchersByCode.values()).filter(
+    // Mã theo mặt hàng cần tính trên từng món, đơn mẫu chỉ dùng mã toàn đơn và freeship
+    (v) => v.is_active && !v.owner_user_id && (!v.scope || v.scope === VoucherScope.ALL),
+  );
   const todayCampaign = ctx.campaignsByName.get('Giờ Vàng Siêu Hời Hôm Nay');
   const todayFsItems = Array.from(ctx.flashSaleItemsByKey.entries())
     .filter(([k]) => todayCampaign && k.startsWith(`${todayCampaign.name}::`))
@@ -66,6 +73,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
   // Chuẩn bị dữ liệu đồng bộ sang csm_discount & csm_inventory sau khi insert orders
   const voucherUsagesDraft: Array<Partial<VoucherUsage>> = [];
   const flashSalePurchasesDraft: Array<Partial<FlashSalePurchase>> = [];
+  const comboPurchasesDraft: Array<Partial<ComboPurchase>> = [];
   const orderStockTxDraft: Array<Partial<StockTransaction>> = [];
   const paymentsDraft: Array<Partial<Payment>> = [];
   /** Phần chênh cần bù để sổ kho khớp tồn: đã xuất (nhập thêm từng ấy), đang giữ chỗ, và tồn bù cho đơn giữ chỗ */
@@ -77,6 +85,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
     const orderRepo = em.getRepository(Order);
     const itemRepo = em.getRepository(OrderItem);
     const reviewRepo = em.getRepository(OrderReview);
+    const productReviewRepo = em.getRepository(ProductReview);
     const outboxRepo = em.getRepository(OutboxEvent);
 
     // 1. StoreSetting (singleton id = 'default')
@@ -211,6 +220,14 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
           combo_items_snapshot: snapshot,
           created_at: createdAt,
         });
+        comboPurchasesDraft.push({
+          id: seedUuid(`combo-purchase:${orderId}`),
+          order_id: orderId,
+          combo_id: combo.id,
+          quantity: qty,
+          status: status === OrderStatus.CANCELLED ? ComboPurchaseStatus.RELEASED : ComboPurchaseStatus.RESERVED,
+          created_at: createdAt,
+        });
       }
 
       // Suất Giờ Vàng chỉ gắn với đơn đặt hôm nay (chiến dịch bắt đầu hôm nay); bảo đảm có cả RESERVED và RELEASED
@@ -276,7 +293,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
       const shippingFee = subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : BASE_SHIPPING_FEE;
 
       // Áp dụng voucher cho khoảng 1/4 số đơn, chỉ mã còn hiệu lực lúc đặt và còn lượt của khách đó
-      let voucherCode: string | null = null;
+      let appliedVoucher: AppliedVoucher | null = null;
       let discountAmount = 0;
       if (i === 5 || i % 4 === 1) {
         const usable = activeVouchers.filter(
@@ -290,8 +307,8 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         );
         if (usable.length > 0) {
           const v = usable[i % usable.length];
-          voucherCode = v.code;
           discountAmount = computeDiscount(v, subtotal, shippingFee);
+          appliedVoucher = { code: v.code, kind: v.is_freeship ? 'FREESHIP' : 'ORDER', discountAmount };
           const useKey = `${v.id}::${customer.id}`;
           voucherUses.set(useKey, (voucherUses.get(useKey) || 0) + 1);
           voucherUsagesDraft.push({
@@ -394,7 +411,8 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         total_amount: totalAmount,
         payment_method: paymentMethod,
         status,
-        voucher_code: voucherCode,
+        voucher_code: appliedVoucher?.code ?? null,
+        applied_vouchers: appliedVoucher ? [appliedVoucher] : null,
         recipient_name: customer.full_name || 'Khách CSM',
         recipient_phone: customer.phone || '0900000000',
         shipping_address: DELIVERY_ADDRESSES[i % DELIVERY_ADDRESSES.length],
@@ -405,6 +423,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         delivering_at: deliveringAt,
         shipped_at: shippedAt,
         cancelled_at: cancelledAt,
+        pending_compensations: status === OrderStatus.CANCELLED ? [] : null,
         packing_proof_urls:
           status === OrderStatus.DELIVERING || status === OrderStatus.SHIPPED
             ? [i % 2 === 0 ? MEDIA.proofs.packing1 : MEDIA.proofs.packing2]
@@ -514,6 +533,13 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
       await outboxRepo.createQueryBuilder().insert().into(OutboxEvent).values(chunk).orIgnore().execute();
     }
 
+    /** Cửa hàng trả lời đánh giá đầu tiên và các đánh giá thấp; đánh giá còn lại để admin thử trả lời */
+    const storeReply = (replied: boolean, at: Date) => ({
+      admin_reply: replied ? 'CSM cảm ơn bạn đã góp ý, cửa hàng đã ghi nhận để phục vụ tốt hơn.' : null,
+      replied_at: replied ? at : null,
+      replied_by: replied ? admin.email : null,
+    });
+
     // 3. OrderReviews trên các đơn SHIPPED (phân bố điểm thực tế: 5★ 55%, 4★ 25%, 3★ 12%, 2★ 5%, 1★ 3%)
     const existingReviewOrderIds = new Set((await reviewRepo.find({ select: ['order_id'] })).map((r) => r.order_id));
     const reviewsToInsert: Array<Partial<OrderReview>> = [];
@@ -527,6 +553,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         { value: 2, weight: 5 },
         { value: 1, weight: 3 },
       ]);
+      const createdAt = new Date(Math.min(Date.now(), target.createdAt.getTime() + 2 * HOUR));
       reviewsToInsert.push({
         id: seedUuid(`review:${target.orderId}`),
         order_id: target.orderId,
@@ -535,12 +562,61 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         rating,
         comment: pickOne(rng, REVIEW_COMMENTS_BY_RATING[rating]),
         purchased_item: i % 6 === 0 ? null : target.firstItemName,
-        created_at: new Date(Math.min(Date.now(), target.createdAt.getTime() + 2 * HOUR)),
+        ...storeReply(i === 0 || rating <= 2, createdAt),
+        created_at: createdAt,
       });
     }
     for (const chunk of chunkArray(reviewsToInsert, 80)) {
       await reviewRepo.createQueryBuilder().insert().into(OrderReview).values(chunk).orIgnore().execute();
     }
+
+    // 4. ProductReviews: món lẻ đầu tiên của các đơn SHIPPED, mỗi khách một đánh giá cho mỗi sản phẩm.
+    // Bộ sinh ngẫu nhiên riêng để không làm đổi dữ liệu của các bước sau.
+    const productRng = createRng(20260112);
+    const firstProductByOrder = new Map<string, Partial<OrderItem>>();
+    for (const item of itemsToInsert) {
+      const orderId = (item.order as Order).id;
+      if (item.item_type !== 'COMBO' && !firstProductByOrder.has(orderId)) firstProductByOrder.set(orderId, item);
+    }
+    const reviewedPairs = new Set<string>();
+    const productReviewsToInsert: Array<Partial<ProductReview>> = [];
+    for (const target of shippedForReview) {
+      const item = firstProductByOrder.get(target.orderId);
+      const pair = `${target.userId}:${item?.product_id}`;
+      if (!item || reviewedPairs.has(pair) || productReviewsToInsert.length >= profile.reviewCount) continue;
+      reviewedPairs.add(pair);
+      const rating = pickWeighted(productRng, [
+        { value: 5, weight: 50 },
+        { value: 4, weight: 28 },
+        { value: 3, weight: 13 },
+        { value: 2, weight: 6 },
+        { value: 1, weight: 3 },
+      ]);
+      const createdAt = new Date(Math.min(Date.now(), target.createdAt.getTime() + 24 * HOUR));
+      productReviewsToInsert.push({
+        id: seedUuid(`product-review:${pair}`),
+        product_id: item.product_id,
+        product_name: item.product_name_snapshot,
+        user_id: target.userId,
+        order_id: target.orderId,
+        customer_name: target.userName,
+        rating,
+        comment: pickOne(productRng, PRODUCT_REVIEW_COMMENTS_BY_RATING[rating]),
+        ...storeReply(productReviewsToInsert.length === 0 || rating <= 2, createdAt),
+        created_at: createdAt,
+      });
+    }
+    for (const chunk of chunkArray(productReviewsToInsert, 80)) {
+      await productReviewRepo.createQueryBuilder().insert().into(ProductReview).values(chunk).orIgnore().execute();
+    }
+    ctx.reports.push({
+      database: 'csm_order',
+      table: 'product_reviews',
+      created: productReviewsToInsert.length,
+      skipped: 0,
+      total: await productReviewRepo.count(),
+      notes: 'Đánh giá theo sản phẩm của khách đã nhận hàng, đánh giá thấp có câu trả lời của cửa hàng',
+    });
 
     const seededIds = new Set(Array.from({ length: profile.orderCount }, (_, i) => seedUuid(`order:v2:${i}`)));
     const allOrders = await orderRepo.find({ order: { created_at: 'DESC' } });
@@ -592,6 +668,10 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
       await fspRepo.createQueryBuilder().insert().into(FlashSalePurchase).values(chunk).orIgnore().execute();
     }
 
+    for (const chunk of chunkArray(comboPurchasesDraft, 100)) {
+      await em.createQueryBuilder().insert().into(ComboPurchase).values(chunk).orIgnore().execute();
+    }
+
     // used_count không được nhỏ hơn số lượt dùng thật trong voucher_usages
     if (voucherUsagesDraft.length > 0) {
       await em.query(
@@ -617,6 +697,14 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
       skipped: 0,
       total: await fspRepo.count(),
       notes: 'Đủ RESERVED và RELEASED khớp 100% với orders',
+    });
+    ctx.reports.push({
+      database: 'csm_discount',
+      table: 'combo_purchases',
+      created: comboPurchasesDraft.length,
+      skipped: 0,
+      total: await em.getRepository(ComboPurchase).count(),
+      notes: 'Khớp các dòng COMBO trong order_items',
     });
   });
 
