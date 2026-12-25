@@ -247,26 +247,93 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
     });
 
     // 2. Combos & ComboItems
-    const comboImages = Object.values(MEDIA.combos);
     const DRINKS = ['Đồ uống & Giải khát', 'Nước Ngọt & Nước Khoáng'];
-    const comboThemes: Array<{ name: string; categories: string[] }> = [
-      { name: 'Combo Sáng Năng Động', categories: ['Bánh Mì & Bánh Ngọt Tươi', 'Đồ uống & Giải khát'] },
-      { name: 'Combo Trưa Nhanh Gọn', categories: ['Mì & Thức ăn nhanh', 'Nước Ngọt & Nước Khoáng'] },
-      { name: 'Combo Ăn Vặt Cày Phim', categories: ['Bánh kẹo & Snack', 'Nước Ngọt & Nước Khoáng'] },
-      { name: 'Combo Tiệc Nhẹ Văn Phòng', categories: ['Bánh kẹo & Snack', 'Bánh Mì & Bánh Ngọt Tươi', ...DRINKS] },
-      { name: 'Combo Học Bài Đêm Khuya', categories: ['Trà & Cà Phê Hòa Tan', 'Bánh kẹo & Snack'] },
-      { name: 'Combo Giải Nhiệt Mùa Hè', categories: DRINKS },
-      { name: 'Combo Sữa Mỗi Ngày', categories: ['Sữa & Sản phẩm từ sữa'] },
-      { name: 'Combo Bếp Gia Đình', categories: ['Gia Vị & Đồ Hộp', 'Mì & Thức ăn nhanh'] },
-      { name: 'Combo Cà Phê & Bánh Ngọt', categories: ['Trà & Cà Phê Hòa Tan', 'Bánh Mì & Bánh Ngọt Tươi'] },
-      { name: 'Combo Picnic Cuối Tuần', categories: ['Bánh kẹo & Snack', 'Gia Vị & Đồ Hộp', ...DRINKS] },
-      { name: 'Combo Mì Cay & Nước Ngọt', categories: ['Mì & Thức ăn nhanh', 'Nước Ngọt & Nước Khoáng'] },
-      { name: 'Combo Sữa & Snack Bé Yêu', categories: ['Sữa & Sản phẩm từ sữa', 'Bánh kẹo & Snack'] },
-      { name: 'Combo Dọn Nhà Sạch Bong', categories: ['Chăm Sóc Gia Đình & Giặt Giũ'] },
-      { name: 'Combo Thức Khuya Chạy Deadline', categories: ['Trà & Cà Phê Hòa Tan', 'Mì & Thức ăn nhanh'] },
-      { name: 'Combo Trà Chiều Thư Giãn', categories: ['Trà & Cà Phê Hòa Tan', 'Bánh kẹo & Snack'] },
-      { name: 'Combo Bữa Xế Nạp Năng Lượng', categories: ['Bánh Mì & Bánh Ngọt Tươi', 'Sữa & Sản phẩm từ sữa'] },
-      { name: 'Combo Góc Học Tập', categories: ['Văn Phòng Phẩm & Tiện Ích Nhanh'] },
+    const comboThemes: Array<{ name: string; description?: string; categories: string[] }> = [
+      {
+        name: 'Combo Sáng Năng Động',
+        description: 'Bữa sáng gọn nhẹ có bánh và đồ uống, sẵn sàng cho ngày mới.',
+        categories: ['Bánh Mì & Bánh Ngọt Tươi', 'Đồ uống & Giải khát'],
+      },
+      {
+        name: 'Combo Trưa Nhanh Gọn',
+        description: 'Bữa trưa no bụng chỉ trong vài phút, có sẵn nước uống đi kèm.',
+        categories: ['Mì & Thức ăn nhanh', 'Nước Ngọt & Nước Khoáng'],
+      },
+      {
+        name: 'Combo Ăn Vặt Cày Phim',
+        description: 'Bánh kẹo và nước uống cho buổi xem phim cùng bạn bè.',
+        categories: ['Bánh kẹo & Snack', 'Nước Ngọt & Nước Khoáng'],
+      },
+      {
+        name: 'Combo Tiệc Nhẹ Văn Phòng',
+        description: 'Đồ ăn nhẹ và đồ uống để chia nhau trong giờ giải lao.',
+        categories: ['Bánh kẹo & Snack', 'Bánh Mì & Bánh Ngọt Tươi', ...DRINKS],
+      },
+      {
+        name: 'Combo Học Bài Đêm Khuya',
+        description: 'Đồ uống tỉnh táo cùng món ăn vặt cho buổi học khuya.',
+        categories: ['Trà & Cà Phê Hòa Tan', 'Bánh kẹo & Snack'],
+      },
+      {
+        name: 'Combo Giải Nhiệt Mùa Hè',
+        description: 'Các loại nước uống giải khát cho ngày nắng nóng.',
+        categories: DRINKS,
+      },
+      {
+        name: 'Combo Sữa Mỗi Ngày',
+        description: 'Sữa và sản phẩm từ sữa cho cả nhà dùng mỗi ngày.',
+        categories: ['Sữa & Sản phẩm từ sữa'],
+      },
+      {
+        name: 'Combo Bếp Gia Đình',
+        description: 'Những món bếp nhà nào cũng cần, mua một lần cho tiện.',
+        categories: ['Gia Vị & Đồ Hộp', 'Mì & Thức ăn nhanh'],
+      },
+      {
+        name: 'Combo Cà Phê & Bánh Ngọt',
+        description: 'Đồ uống nóng dùng kèm bánh, hợp cho bữa sáng hoặc giờ nghỉ.',
+        categories: ['Trà & Cà Phê Hòa Tan', 'Bánh Mì & Bánh Ngọt Tươi'],
+      },
+      {
+        name: 'Combo Picnic Cuối Tuần',
+        description: 'Đồ ăn và nước uống gọn nhẹ, tiện mang theo khi đi chơi.',
+        categories: ['Bánh kẹo & Snack', 'Gia Vị & Đồ Hộp', ...DRINKS],
+      },
+      {
+        name: 'Combo Mì Cay & Nước Ngọt',
+        description: 'Món mì nóng hổi dùng cùng nước uống mát lạnh.',
+        categories: ['Mì & Thức ăn nhanh', 'Nước Ngọt & Nước Khoáng'],
+      },
+      {
+        name: 'Combo Sữa & Snack Bé Yêu',
+        description: 'Sữa và bánh kẹo cho bữa phụ của bé.',
+        categories: ['Sữa & Sản phẩm từ sữa', 'Bánh kẹo & Snack'],
+      },
+      {
+        name: 'Combo Dọn Nhà Sạch Bong',
+        description: 'Đồ giặt giũ và vệ sinh nhà cửa trong một lần mua.',
+        categories: ['Chăm Sóc Gia Đình & Giặt Giũ'],
+      },
+      {
+        name: 'Combo Thức Khuya Chạy Deadline',
+        description: 'Đồ uống tỉnh táo và món ăn nhanh cho đêm làm việc dài.',
+        categories: ['Trà & Cà Phê Hòa Tan', 'Mì & Thức ăn nhanh'],
+      },
+      {
+        name: 'Combo Trà Chiều Thư Giãn',
+        description: 'Đồ uống và bánh kẹo cho giờ nghỉ buổi chiều.',
+        categories: ['Trà & Cà Phê Hòa Tan', 'Bánh kẹo & Snack'],
+      },
+      {
+        name: 'Combo Bữa Xế Nạp Năng Lượng',
+        description: 'Bánh và sữa cho bữa xế nhanh gọn.',
+        categories: ['Bánh Mì & Bánh Ngọt Tươi', 'Sữa & Sản phẩm từ sữa'],
+      },
+      {
+        name: 'Combo Góc Học Tập',
+        description: 'Đồ dùng học tập và tiện ích cho góc học của bạn.',
+        categories: ['Văn Phòng Phẩm & Tiện Ích Nhanh'],
+      },
       { name: 'Combo Khuya Sinh Viên (Tạm ngưng)', categories: ['Mì & Thức ăn nhanh', 'Nước Ngọt & Nước Khoáng'] },
     ];
 
@@ -305,12 +372,11 @@ export async function seedDiscountModule(ctx: SeedContext): Promise<void> {
           comboRepo.create({
             id: seedUuid(`combo:${name}`),
             name,
-            description: isInactive
-              ? null
-              : `Gồm ${itemDrafts.map((d) => `${d.quantity}x ${d.prod.name}`).join(' + ')}. Tiết kiệm hơn so với mua lẻ.`,
+            description: isInactive ? null : theme.description,
             combo_price: comboPrice,
             original_price: originalPrice,
-            image_url: isInactive ? null : comboImages[i % comboImages.length],
+            // Để trống: web tự ghép ảnh từ các món thật trong combo. Ảnh riêng do admin tải lên.
+            image_url: null,
             start_date: i % 3 === 0 ? null : daysFromNow(-randInt(rng, 5, 25)),
             end_date: i % 3 === 0 ? null : daysFromNow(randInt(rng, 10, 45)),
             max_quantity: i % 4 === 0 ? null : randInt(rng, 50, 200),
