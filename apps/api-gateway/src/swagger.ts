@@ -1022,6 +1022,50 @@ export function setupSwagger(app: INestApplication): void {
       },
     },
 
+    '/api/v1/orders/{id}/delivery-failure': {
+      post: {
+        tags: ['5. Orders'],
+        summary: 'Báo giao không thành công',
+        description: 'Đơn DELIVERING quay về CONFIRMED (COD) hoặc PAID (đã có tiền) để giao lại hoặc huỷ. Chỉ ADMIN, quản lý và nhân viên cùng chi nhánh.',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['reason'],
+                properties: {
+                  reason: { type: 'string', enum: ['UNREACHABLE', 'REFUSED', 'WRONG_ADDRESS', 'RESCHEDULED', 'OTHER'], example: 'UNREACHABLE' },
+                  note: { type: 'string', maxLength: 200, description: 'Bắt buộc khi reason = OTHER' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: { description: 'Đơn đã quay về chờ giao' },
+          400: { description: 'Đơn không ở trạng thái đang giao hoặc thiếu lý do' },
+          403: { description: 'Không có quyền hoặc đơn thuộc chi nhánh khác' },
+          409: { description: 'Đơn vừa được người khác cập nhật' },
+        },
+      },
+    },
+    '/api/v1/orders/{id}/activities': {
+      get: {
+        tags: ['5. Orders'],
+        summary: 'Lịch sử xử lý đơn: ai làm bước nào, lúc nào',
+        description: 'Chỉ ADMIN, quản lý và nhân viên cùng chi nhánh.',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          200: { description: 'Danh sách theo thứ tự thời gian' },
+          403: { description: 'Khách hàng hoặc nhân viên chi nhánh khác' },
+        },
+      },
+    },
+
     // ==========================================
     // 6. PAYMENT SERVICE ENDPOINTS
     // ==========================================

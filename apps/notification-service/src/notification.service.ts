@@ -19,6 +19,8 @@ export interface OrderEventPayload {
   totalAmount?: number;
   paymentMethod?: string;
   paidAt?: string | null;
+  /** Lý do lần giao không thành công vừa báo */
+  deliveryFailureReason?: string | null;
   occurredAt?: string;
 }
 
@@ -63,6 +65,16 @@ export function buildOrderNotification(eventType: string, payload: OrderEventPay
   }
 
   if (eventType !== EVENT_TYPES.ORDER_STATUS_CHANGED) return null;
+
+  // Giao hụt: đơn quay về chờ giao, không phải vừa được xác nhận hay vừa trả tiền
+  if (payload.oldStatus === 'DELIVERING' && (payload.status === 'CONFIRMED' || payload.status === 'PAID')) {
+    return {
+      type: 'ORDER_DELIVERY_FAILED',
+      title: 'Giao hàng chưa thành công',
+      message: `Đơn ${code} chưa giao được${payload.deliveryFailureReason ? ` (${payload.deliveryFailureReason})` : ''}. Cửa hàng sẽ liên hệ với bạn để hẹn giao lại.`,
+      link,
+    };
+  }
 
   switch (payload.status) {
     case 'CONFIRMED':

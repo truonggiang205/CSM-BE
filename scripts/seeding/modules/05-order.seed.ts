@@ -1,6 +1,7 @@
 import { CashRemittance } from '../../../apps/order-service/src/entities/cash-remittance.entity';
 import { AppliedVoucher, Order, OrderStatus } from '../../../apps/order-service/src/entities/order.entity';
 import { OrderItem } from '../../../apps/order-service/src/entities/order-item.entity';
+import { OrderActivity, OrderActivityAction } from '../../../apps/order-service/src/entities/order-activity.entity';
 import { OrderReview } from '../../../apps/order-service/src/entities/order-review.entity';
 import { ProductReview } from '../../../apps/order-service/src/entities/product-review.entity';
 import { OutboxEvent, OutboxStatus } from '../../../apps/order-service/src/entities/outbox-event.entity';
@@ -128,6 +129,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
     const existingOrderIds = new Set((await orderRepo.find({ select: ['id'] })).map((o) => o.id));
     const ordersToInsert: Array<Partial<Order>> = [];
     const itemsToInsert: Array<Partial<OrderItem>> = [];
+    const activitiesToInsert: Array<Partial<OrderActivity>> = [];
     const outboxToInsert: Array<Partial<OutboxEvent>> = [];
     const shippedForReview: Array<{ orderId: string; userId: string; userName: string; firstItemName: string; createdAt: Date }> = [];
 
@@ -402,6 +404,45 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         });
       }
 
+      const packingPhotos = [i % 2 === 0 ? MEDIA.proofs.packing1 : MEDIA.proofs.packing2];
+      const deliveryPhotos = [i % 2 === 0 ? MEDIA.proofs.delivery1 : MEDIA.proofs.delivery2];
+      // Một đơn COD đã giao hụt một lần, đang chờ giao lại
+      const failedReason = i === 1 ? 'Không liên lạc được với khách' : null;
+
+      // Nhật ký: bước đóng gói và giao do nhân viên chi nhánh làm, bước nhận tiền online do cổng thanh toán báo về
+      const staff = Array.from(ctx.usersByEmail.values()).find((u) => u.role === 'STAFF' && u.branch_id === branchId);
+      const log = (key: string, at: Date, entry: Partial<OrderActivity>, bySystem = false) =>
+        activitiesToInsert.push({
+          id: seedUuid(`activity:${orderId}:${key}`),
+          order_id: orderId,
+          actor_id: bySystem ? null : (staff ?? admin).id,
+          actor_email: bySystem ? null : (staff ?? admin).email,
+          actor_role: bySystem ? 'SYSTEM' : (staff ?? admin).role,
+          created_at: at,
+          ...entry,
+        });
+      const readyStatus = isOnline ? OrderStatus.PAID : OrderStatus.CONFIRMED;
+      if (isOnline && paidAt) {
+        log('paid', paidAt, { action: OrderActivityAction.STATUS_CHANGED, from_status: OrderStatus.PENDING, to_status: OrderStatus.PAID }, true);
+      }
+      const startedAt = deliveringAt ?? (failedReason ? new Date(createdAt.getTime() + 6 * MINUTE) : null);
+      if (startedAt) {
+        log('packing', new Date(startedAt.getTime() - 2000), { action: OrderActivityAction.PROOF_UPLOADED, to_status: readyStatus, photo_urls: packingPhotos });
+        log('delivering', startedAt, { action: OrderActivityAction.STATUS_CHANGED, from_status: readyStatus, to_status: OrderStatus.DELIVERING });
+      }
+      if (failedReason) {
+        log('failed', new Date(createdAt.getTime() + 9 * MINUTE), {
+          action: OrderActivityAction.DELIVERY_FAILED,
+          from_status: OrderStatus.DELIVERING,
+          to_status: readyStatus,
+          reason: `${failedReason}: gọi 3 lần không nghe máy`,
+        });
+      }
+      if (shippedAt) {
+        log('delivery', new Date(shippedAt.getTime() - 2000), { action: OrderActivityAction.PROOF_UPLOADED, to_status: OrderStatus.DELIVERING, photo_urls: deliveryPhotos });
+        log('shipped', shippedAt, { action: OrderActivityAction.STATUS_CHANGED, from_status: OrderStatus.DELIVERING, to_status: OrderStatus.SHIPPED });
+      }
+
       ordersToInsert.push({
         id: orderId,
         user_id: customer.id,
@@ -426,12 +467,14 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
         pending_compensations: status === OrderStatus.CANCELLED ? [] : null,
         packing_proof_urls:
           status === OrderStatus.DELIVERING || status === OrderStatus.SHIPPED
-            ? [i % 2 === 0 ? MEDIA.proofs.packing1 : MEDIA.proofs.packing2]
+            ? packingPhotos
             : null,
         delivery_proof_urls:
           status === OrderStatus.SHIPPED
-            ? [i % 2 === 0 ? MEDIA.proofs.delivery1 : MEDIA.proofs.delivery2]
+            ? deliveryPhotos
             : null,
+        delivery_failed_count: failedReason ? 1 : 0,
+        delivery_failure_reason: failedReason,
         created_at: createdAt,
       });
 
@@ -532,6 +575,18 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
     for (const chunk of chunkArray(outboxToInsert, 100)) {
       await outboxRepo.createQueryBuilder().insert().into(OutboxEvent).values(chunk).orIgnore().execute();
     }
+
+    for (const chunk of chunkArray(activitiesToInsert, 100)) {
+      await em.createQueryBuilder().insert().into(OrderActivity).values(chunk).orIgnore().execute();
+    }
+    ctx.reports.push({
+      database: 'csm_order',
+      table: 'order_activities',
+      created: activitiesToInsert.length,
+      skipped: 0,
+      total: await em.getRepository(OrderActivity).count(),
+      notes: 'Ai đóng gói, ai giao, ai báo giao không thành công',
+    });
 
     /** Cửa hàng trả lời đánh giá đầu tiên và các đánh giá thấp; đánh giá còn lại để admin thử trả lời */
     const storeReply = (replied: boolean, at: Date) => ({

@@ -73,6 +73,7 @@ const ICON: Record<string, string> = {
   ORDER_DELIVERING: '&#128666;', // 🚚
   ORDER_SHIPPED: '&#127881;', // 🎉
   ORDER_CANCELLED: '&#10060;', // ❌
+  ORDER_DELIVERY_FAILED: '&#128222;', // 📞
 };
 
 const PAYMENT_METHOD_LABEL: Record<string, string> = {
@@ -122,7 +123,7 @@ export function paymentStateLabel(type: string, order: OrderDetail): string | nu
   if (type === 'ORDER_PAID' || type === 'ORDER_SHIPPED') return 'Đã thanh toán';
   if (Number(order.total_amount) === 0) return 'Không cần thanh toán (0đ)';
   const isCod = (order.payment_method || 'COD').toUpperCase() === 'COD';
-  if (isCod) return type === 'ORDER_DELIVERING' && order.paid_at ? 'Đã thanh toán' : 'Chưa thu, trả khi nhận hàng';
+  if (isCod) return (type === 'ORDER_DELIVERING' || type === 'ORDER_DELIVERY_FAILED') && order.paid_at ? 'Đã thanh toán' : 'Chưa thu, trả khi nhận hàng';
   return type === 'ORDER_CREATED' ? 'Chờ thanh toán' : 'Đã thanh toán';
 }
 

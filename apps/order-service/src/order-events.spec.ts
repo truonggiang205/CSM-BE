@@ -201,6 +201,7 @@ describe('OrderController dùng outbox khi đổi trạng thái', () => {
       expect.objectContaining({ id: order.id }),
       OrderStatus.CONFIRMED,
       expect.objectContaining({ status: OrderStatus.PAID, paid_at: expect.any(Date) }),
+      expect.objectContaining({ from_status: OrderStatus.CONFIRMED, to_status: OrderStatus.PAID, actor_role: 'SYSTEM' }),
     );
   });
 

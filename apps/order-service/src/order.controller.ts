@@ -23,9 +23,10 @@ import { Repository, LessThan, Not, In } from 'typeorm';
 import { randomUUID } from 'crypto';
 import axios from 'axios';
 import { EVENT_TYPES, requireEnv } from '@csm/config';
-import { OrderEventsService } from './messaging/order-events.service';
+import { OrderActivityDraft, OrderEventsService } from './messaging/order-events.service';
 import { AppliedVoucher, CompensationStep, Order, OrderStatus } from './entities/order.entity';
 import { OrderItem } from './entities/order-item.entity';
+import { OrderActivityAction } from './entities/order-activity.entity';
 import { OrderReview } from './entities/order-review.entity';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { MulterExceptionFilter } from './filters/multer-exception.filter';
@@ -39,6 +40,7 @@ import {
 } from './settings/store-settings.service';
 
 import { CreateOrderDto, MAX_LINE_QUANTITY, UpdateOrderStatusDto } from './dto/create-order.dto';
+import { DELIVERY_FAILURE_LABEL, DeliveryFailureDto, DeliveryFailureReason } from './dto/delivery-failure.dto';
 import { QueryOrderDto, QueryMyOrderDto } from './dto/query-order.dto';
 
 const INVENTORY_SERVICE_URL = process.env.INVENTORY_SERVICE_URL || 'http://localhost:3003';
@@ -47,6 +49,7 @@ const ORPHAN_RESERVATION_MINUTES = 5;
 /** Lâu hơn thời gian lệnh huỷ tự thử lại, để job không chạy chồng lên lệnh huỷ đang làm dở */
 const COMPENSATION_RETRY_AFTER_MS = 60_000;
 const PRODUCT_SERVICE_URL = process.env.PRODUCT_SERVICE_URL || 'http://localhost:3002';
+const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'http://localhost:3001';
 const PAYMENT_SERVICE_URL = process.env.PAYMENT_SERVICE_URL || 'http://localhost:3005';
 const DISCOUNT_SERVICE_URL = process.env.DISCOUNT_SERVICE_URL || 'http://localhost:3007';
 
@@ -77,6 +80,13 @@ function isCodOrder(order: Pick<Order, 'payment_method'>): boolean {
 function isOrderPaid(order: Pick<Order, 'status' | 'payment_method' | 'paid_at'>): boolean {
   if (order.status === OrderStatus.PAID || order.status === OrderStatus.SHIPPED) return true;
   return order.status === OrderStatus.DELIVERING && (!isCodOrder(order) || Boolean(order.paid_at));
+}
+
+/** Người thực hiện để ghi nhật ký; gọi nội bộ (cổng thanh toán, job tự huỷ) thì ghi là hệ thống */
+function activityActor(req: any): Pick<OrderActivityDraft, 'actor_id' | 'actor_email' | 'actor_role'> {
+  const user = req?.user;
+  if (!user?.role || user.role === 'SYSTEM') return { actor_id: null, actor_email: null, actor_role: 'SYSTEM' };
+  return { actor_id: String(user.id || user.sub || '') || null, actor_email: user.email || null, actor_role: user.role };
 }
 
 /** Đơn chưa kết thúc: còn chờ thanh toán, chuẩn bị hoặc đang giao */
@@ -1111,6 +1121,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     const field = timestampField[newStatus];
     if (field) (changes as any)[field] = now;
     if (isGatewayPayment) changes.confirmed_at = now;
+    if (newStatus === OrderStatus.DELIVERING) changes.delivery_failure_reason = null;
     // Đơn COD: nhân viên xác nhận đã giao cũng là xác nhận đã thu đủ tiền của khách
     if (isCod && newStatus === OrderStatus.SHIPPED && !order.paid_at) changes.paid_at = now;
 
@@ -1120,7 +1131,12 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       compensations.length > 0 ? { ...changes, pending_compensations: compensations } : changes;
 
     const claimed = this.orderEvents
-      ? await this.orderEvents.transitionOrder(order, oldStatus, rowChanges)
+      ? await this.orderEvents.transitionOrder(order, oldStatus, rowChanges, {
+          ...activityActor(req),
+          action: OrderActivityAction.STATUS_CHANGED,
+          from_status: oldStatus,
+          to_status: newStatus,
+        })
       : Boolean((await this.orderRepository.update({ id: order.id, status: oldStatus }, rowChanges)).affected);
     if (!claimed) {
       const latest = await this.orderRepository.findOne({ where: { id }, relations: ['items'] });
@@ -1383,18 +1399,11 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       throw new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND);
     }
 
-    const role = req.user?.role;
-    const userBranchId = req.user?.branch_id;
-    if (role === 'BRANCH_MANAGER' || role === 'STAFF') {
-      if (!userBranchId || order.branch_id.toString() !== userBranchId.toString()) {
-        throw new HttpException('Chỉ được cập nhật đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN);
-      }
-    } else if (role !== 'ADMIN') {
-      throw new HttpException('Bạn không có quyền tải ảnh minh chứng', HttpStatus.FORBIDDEN);
-    }
+    this.assertCanDeliver(order, req.user, 'Bạn không có quyền tải ảnh minh chứng');
 
     const normalizedStage = (stage || '').toUpperCase();
     let changes: Partial<Order>;
+    let photoUrls: string[];
     if (normalizedStage === 'PACKING') {
       const readyToPack =
         order.status === OrderStatus.PAID || (order.status === OrderStatus.CONFIRMED && isCodOrder(order));
@@ -1404,22 +1413,122 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
           HttpStatus.BAD_REQUEST,
         );
       }
-      changes = { packing_proof_urls: await saveProofImages(files) };
+      photoUrls = await saveProofImages(files);
+      changes = { packing_proof_urls: photoUrls };
     } else if (normalizedStage === 'DELIVERY') {
       if (order.status !== OrderStatus.DELIVERING) {
         throw new HttpException('Chỉ tải ảnh giao hàng khi đơn đang giao', HttpStatus.BAD_REQUEST);
       }
-      changes = { delivery_proof_urls: await saveProofImages(files) };
+      photoUrls = await saveProofImages(files);
+      changes = { delivery_proof_urls: photoUrls };
     } else {
       throw new HttpException('stage phải là PACKING hoặc DELIVERY', HttpStatus.BAD_REQUEST);
     }
 
     // Chỉ ghi cột ảnh và chỉ khi đơn chưa đổi trạng thái: không ghi đè trạng thái do người khác vừa cập nhật
-    const result = await this.orderRepository.update({ id: order.id, status: order.status }, changes);
-    if (!result.affected) {
+    const saved = this.orderEvents
+      ? await this.orderEvents.saveProof(order, changes, {
+          ...activityActor(req),
+          action: OrderActivityAction.PROOF_UPLOADED,
+          to_status: order.status,
+          photo_urls: photoUrls,
+        })
+      : Boolean((await this.orderRepository.update({ id: order.id, status: order.status }, changes)).affected);
+    if (!saved) {
       throw new HttpException('Đơn hàng vừa được cập nhật ở nơi khác, vui lòng tải lại trang', HttpStatus.CONFLICT);
     }
     return Object.assign(order, changes);
+  }
+
+  // --- GIAO KHÔNG THÀNH CÔNG ---
+  // Nhân viên mang hàng về: đơn quay lại bước chờ giao (COD: CONFIRMED, đã có tiền: PAID) để giao lại hoặc huỷ.
+  // Hàng vẫn tính là đã xuất kho, chỉ nhập lại khi huỷ đơn. Giao lại phải chụp ảnh đóng gói mới.
+  @UseGuards(JwtAuthGuard)
+  @Post(':id/delivery-failure')
+  async reportDeliveryFailure(@Param('id') id: string, @Body() body: DeliveryFailureDto, @Req() req: any) {
+    const order = await this.orderRepository.findOne({ where: { id }, relations: ['items'] });
+    if (!order) {
+      throw new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND);
+    }
+    this.assertCanDeliver(order, req.user, 'Bạn không có quyền báo giao không thành công');
+    if (order.status !== OrderStatus.DELIVERING) {
+      throw new HttpException('Chỉ báo giao không thành công khi đơn đang giao', HttpStatus.BAD_REQUEST);
+    }
+
+    const note = body.note?.trim();
+    const isOther = body.reason === DeliveryFailureReason.OTHER;
+    if (isOther && !note) {
+      throw new HttpException('Vui lòng ghi rõ lý do giao không thành công', HttpStatus.BAD_REQUEST);
+    }
+    // Khách thấy lý do trên đơn và trong thông báo, nên ghi chú riêng của nhân viên chỉ nằm trong lịch sử xử lý
+    const label = DELIVERY_FAILURE_LABEL[body.reason];
+    const reason = note ? `${label}: ${note}` : label;
+
+    const nextStatus = isOrderPaid(order) ? OrderStatus.PAID : OrderStatus.CONFIRMED;
+    const changes: Partial<Order> = {
+      status: nextStatus,
+      delivering_at: null,
+      packing_proof_urls: null,
+      delivery_proof_urls: null,
+      delivery_failed_count: (Number(order.delivery_failed_count) || 0) + 1,
+      delivery_failure_reason: isOther ? null : label,
+    };
+    const saved = this.orderEvents
+      ? await this.orderEvents.transitionOrder(order, OrderStatus.DELIVERING, changes, {
+          ...activityActor(req),
+          action: OrderActivityAction.DELIVERY_FAILED,
+          from_status: OrderStatus.DELIVERING,
+          to_status: nextStatus,
+          reason,
+        })
+      : Boolean((await this.orderRepository.update({ id: order.id, status: OrderStatus.DELIVERING }, changes)).affected);
+    if (!saved) {
+      throw new HttpException('Đơn hàng vừa được cập nhật ở nơi khác, vui lòng tải lại trang', HttpStatus.CONFLICT);
+    }
+    return Object.assign(order, changes);
+  }
+
+  /** Lịch sử xử lý đơn kèm tên người thực hiện, chỉ dành cho cửa hàng */
+  @UseGuards(JwtAuthGuard)
+  @Get(':id/activities')
+  async getOrderActivities(@Param('id') id: string, @Req() req: any) {
+    const order = await this.orderRepository.findOne({ where: { id } });
+    if (!order) throw new HttpException('Không tìm thấy đơn hàng', HttpStatus.NOT_FOUND);
+    if (req.user?.role === 'CUSTOMER') {
+      throw new HttpException('Bạn không có quyền xem lịch sử xử lý đơn', HttpStatus.FORBIDDEN);
+    }
+    this.assertCanViewOrder(order, req);
+
+    const activities = (await this.orderEvents?.listActivities(id)) ?? [];
+    const actorIds = Array.from(new Set(activities.map((a) => a.actor_id).filter((x): x is string => Boolean(x))));
+    const names = new Map(
+      await Promise.all(actorIds.map(async (actorId) => [actorId, await this.fetchUserName(actorId)] as const)),
+    );
+    return activities.map((a) => ({ ...a, actor_name: a.actor_id ? names.get(a.actor_id) ?? null : null }));
+  }
+
+  /** Không lấy được tên (auth-service tạm ngưng, tài khoản đã xoá) thì giao diện hiện email đã lưu */
+  private async fetchUserName(userId: string): Promise<string | null> {
+    try {
+      const res = await axios.get(`${AUTH_SERVICE_URL}/auth/internal/users/${encodeURIComponent(userId)}/contact`, {
+        headers: { 'x-internal-secret': process.env.INTERNAL_SECRET || '' },
+        timeout: 2000,
+      });
+      return res.data?.fullName || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Quyền thao tác giao hàng: ADMIN mọi đơn, quản lý và nhân viên chỉ đơn của chi nhánh mình */
+  private assertCanDeliver(order: Order, user: any, deniedMessage: string) {
+    if (user?.role === 'ADMIN') return;
+    if (user?.role !== 'BRANCH_MANAGER' && user?.role !== 'STAFF') {
+      throw new HttpException(deniedMessage, HttpStatus.FORBIDDEN);
+    }
+    if (!user.branch_id || order.branch_id.toString() !== user.branch_id.toString()) {
+      throw new HttpException('Chỉ được cập nhật đơn hàng thuộc chi nhánh của mình', HttpStatus.FORBIDDEN);
+    }
   }
 
   @UseGuards(JwtAuthGuard)

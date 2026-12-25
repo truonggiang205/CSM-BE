@@ -45,7 +45,7 @@ async function runComprehensiveSeed() {
     console.log('📦 [4/6] Seeding Discount (vouchers, combos, combo_items, flash_sale_campaigns, flash_sale_items, spin_history)...');
     await seedDiscountModule(ctx);
 
-    console.log('📦 [5/6] Seeding Order + Cross-DB links (store_settings, orders, order_items, order_reviews, outbox_events, voucher_usages, flash_sale_purchases, combo_purchases, stock_transactions, payments)...');
+    console.log('📦 [5/6] Seeding Order + Cross-DB links (store_settings, orders, order_items, order_activities, order_reviews, outbox_events, voucher_usages, flash_sale_purchases, combo_purchases, stock_transactions, payments)...');
     await seedOrderModule(ctx);
 
     console.log('📦 [6/6] Seeding Notification (notifications, newsletter_subscribers)...');
