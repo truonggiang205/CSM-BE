@@ -27,6 +27,7 @@ import { StockTransaction } from '../../apps/inventory-service/src/entities/stoc
 import { CashRemittance } from '../../apps/order-service/src/entities/cash-remittance.entity';
 import { Order } from '../../apps/order-service/src/entities/order.entity';
 import { OrderItem } from '../../apps/order-service/src/entities/order-item.entity';
+import { OrderActivity } from '../../apps/order-service/src/entities/order-activity.entity';
 import { OrderReview } from '../../apps/order-service/src/entities/order-review.entity';
 import { ProductReview } from '../../apps/order-service/src/entities/product-review.entity';
 import { OutboxEvent } from '../../apps/order-service/src/entities/outbox-event.entity';
@@ -160,7 +161,7 @@ export function createAllDataSources(): AllDataSources {
     ),
     order: buildMySqlDataSource(
       'ORDER_DB_URL',
-      [Order, OrderItem, OrderReview, ProductReview, OutboxEvent, StoreSetting, CashRemittance],
+      [Order, OrderItem, OrderActivity, OrderReview, ProductReview, OutboxEvent, StoreSetting, CashRemittance],
       migrationsPath('order-service'),
     ),
     discount: buildMySqlDataSource(
@@ -213,11 +214,5 @@ export const MEDIA = {
     packing2: 'https://images.unsplash.com/photo-1566576912321-d58ddd7a6088?auto=format&fit=crop&w=800&q=80',
     delivery1: 'https://images.unsplash.com/photo-1616401784845-180882ba9ba8?auto=format&fit=crop&w=800&q=80',
     delivery2: 'https://images.unsplash.com/photo-1580674285054-bed31e145f59?auto=format&fit=crop&w=800&q=80',
-  },
-  combos: {
-    morning: 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=800&q=80',
-    lunch: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80',
-    snack: 'https://images.unsplash.com/photo-1621939514649-280e2ee25f60?auto=format&fit=crop&w=800&q=80',
-    family: 'https://images.unsplash.com/photo-1543168256-418811576931?auto=format&fit=crop&w=800&q=80',
   },
 };

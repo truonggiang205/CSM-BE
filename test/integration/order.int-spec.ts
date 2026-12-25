@@ -3,6 +3,8 @@ import { DataSource } from 'typeorm';
 import { OrderController } from '../../apps/order-service/src/order.controller';
 import { Order, OrderStatus } from '../../apps/order-service/src/entities/order.entity';
 import { OrderItem } from '../../apps/order-service/src/entities/order-item.entity';
+import { DeliveryFailureReason } from '../../apps/order-service/src/dto/delivery-failure.dto';
+import { OrderActivity, OrderActivityAction } from '../../apps/order-service/src/entities/order-activity.entity';
 import { OrderReview } from '../../apps/order-service/src/entities/order-review.entity';
 import { OutboxEvent } from '../../apps/order-service/src/entities/outbox-event.entity';
 import { StoreSetting } from '../../apps/order-service/src/entities/store-setting.entity';
@@ -15,7 +17,7 @@ describe('Đơn hàng trên MySQL thật', () => {
   let events: OrderEventsService;
 
   beforeAll(async () => {
-    ({ dataSource, drop } = await createTestDatabase('order', [Order, OrderItem, OrderReview, StoreSetting, OutboxEvent]));
+    ({ dataSource, drop } = await createTestDatabase('order', [Order, OrderItem, OrderActivity, OrderReview, StoreSetting, OutboxEvent]));
     events = new OrderEventsService(dataSource.getRepository(OutboxEvent), dataSource);
   });
 
@@ -104,5 +106,46 @@ describe('Đơn hàng trên MySQL thật', () => {
     expect(await controller.resumeCompensations(later)).toEqual([]);
     expect(post).not.toHaveBeenCalled();
     post.mockRestore();
+  });
+
+  it('giao hụt rồi giao lại: đơn về CONFIRMED, lịch sử giữ đủ người làm, lý do và ảnh cũ', async () => {
+    const controller = new OrderController(
+      dataSource.getRepository(Order), dataSource.getRepository(OrderItem), undefined, undefined, events,
+    );
+    const staff = { user: { id: 's1', email: 'staff@csm.vn', role: 'STAFF', branch_id: 'b1' }, headers: {} };
+    const { id } = await events.createOrder(newOrder({ status: OrderStatus.CONFIRMED, payment_method: 'COD' }));
+    const read = () => dataSource.getRepository(Order).findOneByOrFail({ id });
+
+    await events.saveProof(await read(), { packing_proof_urls: ['/uploads/proof-a.jpg'] }, {
+      action: OrderActivityAction.PROOF_UPLOADED, actor_id: 's1', actor_role: 'STAFF', photo_urls: ['/uploads/proof-a.jpg'],
+    });
+    await controller.updateOrderStatus(id, { status: OrderStatus.DELIVERING }, staff);
+
+    // Hai người cùng bấm: chỉ một lần được ghi
+    const report = () => controller.reportDeliveryFailure(id, { reason: DeliveryFailureReason.REFUSED }, staff);
+    const results = await Promise.allSettled([report(), report()]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await read()).toMatchObject({
+      status: OrderStatus.CONFIRMED,
+      delivering_at: null,
+      packing_proof_urls: null,
+      delivery_failed_count: 1,
+      delivery_failure_reason: 'Khách từ chối nhận hàng',
+    });
+
+    // Giao lại phải chụp ảnh đóng gói mới
+    await expect(controller.updateOrderStatus(id, { status: OrderStatus.DELIVERING }, staff)).rejects.toMatchObject({ status: 400 });
+    await events.saveProof(await read(), { packing_proof_urls: ['/uploads/proof-b.jpg'] }, {
+      action: OrderActivityAction.PROOF_UPLOADED, actor_id: 's1', actor_role: 'STAFF', photo_urls: ['/uploads/proof-b.jpg'],
+    });
+    await controller.updateOrderStatus(id, { status: OrderStatus.DELIVERING }, staff);
+    expect(await read()).toMatchObject({ delivery_failed_count: 1, delivery_failure_reason: null });
+
+    const log = await events.listActivities(id);
+    expect(log.map((a) => a.action)).toEqual([
+      'PROOF_UPLOADED', 'STATUS_CHANGED', 'DELIVERY_FAILED', 'PROOF_UPLOADED', 'STATUS_CHANGED',
+    ]);
+    expect(log[0].photo_urls).toEqual(['/uploads/proof-a.jpg']);
+    expect(log[2]).toMatchObject({ actor_id: 's1', actor_email: 'staff@csm.vn', reason: 'Khách từ chối nhận hàng' });
   });
 });

@@ -11,8 +11,12 @@ import {
   getRabbitConfig,
 } from '@csm/config';
 import { Order, OrderStatus } from '../entities/order.entity';
+import { OrderActivity } from '../entities/order-activity.entity';
 import { OrderItem } from '../entities/order-item.entity';
 import { OutboxEvent, OutboxStatus } from '../entities/outbox-event.entity';
+
+/** Một dòng nhật ký xử lý đơn; mã đơn và thời điểm do nơi ghi tự điền */
+export type OrderActivityDraft = Omit<OrderActivity, 'id' | 'order_id' | 'created_at'>;
 
 export type OrderEventType = (typeof EVENT_TYPES)[keyof typeof EVENT_TYPES];
 
@@ -26,6 +30,7 @@ export function buildOrderEventPayload(order: Order, extra: { oldStatus?: OrderS
     oldStatus: extra.oldStatus ?? null,
     totalAmount: Number(order.total_amount) || 0,
     paymentMethod: order.payment_method || 'COD',
+    deliveryFailureReason: order.delivery_failure_reason ?? null,
     paidAt: order.paid_at ? new Date(order.paid_at).toISOString() : null,
     occurredAt: new Date().toISOString(),
   };
@@ -162,19 +167,39 @@ export class OrderEventsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Chuyển trạng thái có điều kiện: chỉ ghi khi đơn vẫn còn ở `oldStatus`, kèm sự kiện trong cùng transaction.
+   * Chuyển trạng thái có điều kiện: chỉ ghi khi đơn vẫn còn ở `oldStatus`, kèm sự kiện và nhật ký trong cùng transaction.
    * Trả về false nếu một yêu cầu khác đã đổi trạng thái trước.
    */
-  async transitionOrder(order: Order, oldStatus: OrderStatus, changes: QueryDeepPartialEntity<Order>): Promise<boolean> {
+  async transitionOrder(
+    order: Order,
+    oldStatus: OrderStatus,
+    changes: QueryDeepPartialEntity<Order>,
+    activity?: OrderActivityDraft,
+  ): Promise<boolean> {
     const changed = await this.dataSource.transaction(async (manager) => {
       const result = await manager.update(Order, { id: order.id, status: oldStatus }, changes);
       if (!result.affected) return false;
       const payload = buildOrderEventPayload({ ...order, ...changes } as Order, { oldStatus });
       await manager.save(OutboxEvent, this.buildEvent(EVENT_TYPES.ORDER_STATUS_CHANGED, order, payload));
+      if (activity) await manager.insert(OrderActivity, { ...activity, order_id: order.id });
       return true;
     });
     if (changed) this.triggerFlush();
     return changed;
+  }
+
+  /** Ghi ảnh minh chứng kèm nhật ký người tải. Trả về false nếu đơn vừa đổi trạng thái. */
+  async saveProof(order: Order, changes: QueryDeepPartialEntity<Order>, activity: OrderActivityDraft): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      const result = await manager.update(Order, { id: order.id, status: order.status }, changes);
+      if (!result.affected) return false;
+      await manager.insert(OrderActivity, { ...activity, order_id: order.id });
+      return true;
+    });
+  }
+
+  async listActivities(orderId: string): Promise<OrderActivity[]> {
+    return this.dataSource.getRepository(OrderActivity).find({ where: { order_id: orderId }, order: { created_at: 'ASC' } });
   }
 
   /** Gộp các lần gọi dồn dập thành một vòng flush, không chạy song song */

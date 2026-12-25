@@ -52,6 +52,17 @@ describe('Notification Service - nội dung thông báo từ sự kiện đơn h
     expect(n?.title).toBeTruthy();
   });
 
+  it.each(['CONFIRMED', 'PAID'])('giao hụt quay về %s thì báo chưa giao được, không báo đã xác nhận hay đã trả tiền', (status) => {
+    const n = buildOrderNotification(EVENT_TYPES.ORDER_STATUS_CHANGED, {
+      ...basePayload,
+      status,
+      oldStatus: 'DELIVERING',
+      deliveryFailureReason: 'Khách hẹn giao lại sau',
+    });
+    expect(n?.type).toBe('ORDER_DELIVERY_FAILED');
+    expect(n?.message).toContain('(Khách hẹn giao lại sau)');
+  });
+
   it('huỷ đơn đã thanh toán thì nhắc hoàn tiền, huỷ đơn chưa trả tiền thì không', () => {
     const paid = buildOrderNotification(EVENT_TYPES.ORDER_STATUS_CHANGED, {
       ...basePayload,
