@@ -27,6 +27,7 @@ import { StockTransaction } from '../../apps/inventory-service/src/entities/stoc
 import { CashRemittance } from '../../apps/order-service/src/entities/cash-remittance.entity';
 import { Order } from '../../apps/order-service/src/entities/order.entity';
 import { OrderItem } from '../../apps/order-service/src/entities/order-item.entity';
+import { OrderActivity } from '../../apps/order-service/src/entities/order-activity.entity';
 import { OrderReview } from '../../apps/order-service/src/entities/order-review.entity';
 import { ProductReview } from '../../apps/order-service/src/entities/product-review.entity';
 import { OutboxEvent } from '../../apps/order-service/src/entities/outbox-event.entity';
@@ -160,7 +161,7 @@ export function createAllDataSources(): AllDataSources {
     ),
     order: buildMySqlDataSource(
       'ORDER_DB_URL',
-      [Order, OrderItem, OrderReview, ProductReview, OutboxEvent, StoreSetting, CashRemittance],
+      [Order, OrderItem, OrderActivity, OrderReview, ProductReview, OutboxEvent, StoreSetting, CashRemittance],
       migrationsPath('order-service'),
     ),
     discount: buildMySqlDataSource(

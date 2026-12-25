@@ -109,6 +109,14 @@ export class Order {
   @Column({ type: 'json', nullable: true })
   delivery_proof_urls?: string[] | null;
 
+  /** Số lần giao không thành công. Đơn quay về chờ giao nên trạng thái không cho biết đã giao hụt */
+  @Column({ type: 'int', default: 0 })
+  delivery_failed_count?: number;
+
+  /** Lý do lần giao hụt gần nhất cho khách xem, xoá khi bắt đầu giao lại (ghi chú và các lần trước nằm trong order_activities) */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  delivery_failure_reason?: string | null;
+
   /** Phiếu nộp tiền COD về công ty (null = chưa nộp, hoặc đơn online tiền đã vào thẳng công ty) */
   @Column({ type: 'varchar', length: 36, nullable: true })
   remittance_id?: string | null;

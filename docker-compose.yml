@@ -196,6 +196,7 @@ services:
       INVENTORY_SERVICE_URL: http://inventory-service:${INVENTORY_PORT:-3003}
       PRODUCT_SERVICE_URL: http://product-service:${PRODUCT_PORT:-3002}
       PAYMENT_SERVICE_URL: http://payment-service:${PAYMENT_PORT:-3005}
+      AUTH_SERVICE_URL: http://auth-service:${AUTH_PORT:-3001}
       DISCOUNT_SERVICE_URL: http://discount-service:${DISCOUNT_PORT:-3007}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Vui lòng cấu hình INTERNAL_SECRET trong .env}
       # Sự kiện order.created / order.status_changed gửi qua RabbitMQ (Transactional Outbox)

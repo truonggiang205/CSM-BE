@@ -15,6 +15,8 @@ Quản lý và nhân viên luôn bị khoá vào chi nhánh `branch_id` ghi tron
 | Tải ảnh minh chứng đóng gói / giao hàng (`POST /orders/:id/proof`) | ✓ | ✓ | ✓ | ✗ |
 | Bắt đầu giao `CONFIRMED → DELIVERING` (COD) hoặc `PAID → DELIVERING` (online), bắt buộc có ảnh đóng gói | ✓ | ✓ | ✓ | ✗ |
 | Xác nhận đã giao `DELIVERING → SHIPPED` (bắt buộc có ảnh giao hàng; đơn COD: đồng thời xác nhận đã thu tiền) | ✓ | ✓ | ✓ | ✗ |
+| Báo giao không thành công `DELIVERING → CONFIRMED` (COD) hoặc `PAID` (đã có tiền), kèm lý do | ✓ | ✓ | ✓ | ✗ |
+| Xem lịch sử xử lý đơn (`GET /orders/:id/activities`) | ✓ | Chi nhánh mình | Chi nhánh mình | ✗ |
 | Huỷ đơn chưa thanh toán (`PENDING`, `CONFIRMED`) | ✓ | ✓ | ✓ | Đơn của mình |
 | Huỷ đơn đã thanh toán `PAID → CANCELLED` (hoàn tiền) | ✓ | ✓ | ✗ | ✗ |
 | Xem tồn kho, lịch sử xuất nhập kho | Mọi chi nhánh | Chi nhánh mình (chỉ xem) | Chi nhánh mình (chỉ xem) | ✗ |
