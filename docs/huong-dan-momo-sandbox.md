@@ -37,6 +37,12 @@ Hai biến không bắt buộc:
 `PUBLIC_GATEWAY_URL` phải là địa chỉ công khai (ví dụ `https://<IP>.sslip.io`). MoMo dùng địa chỉ này để đưa khách quay về và để báo kết quả.
 Không cần khai báo IPN trên trang MoMo vì CSM gửi kèm địa chỉ IPN trong từng giao dịch.
 
+Gọi thử MoMo bằng các mã vừa điền (thấy `"resultCode":0` là dùng được):
+
+```bash
+bash scripts/check-momo.sh
+```
+
 Khởi động lại payment-service:
 
 ```bash
@@ -71,6 +77,7 @@ Dữ liệu thử lấy từ [trang hướng dẫn thử của MoMo](https://dev
 |---|---|
 | Chọn MoMo mà vẫn ra trang mô phỏng | Thiếu một trong 3 mã, chưa khởi động lại payment-service, hoặc MoMo từ chối. Log có dòng `Không tạo được giao dịch MoMo` thì đọc mã lỗi trong dòng đó. |
 | Mã 11 hoặc 13 | Sai mã hoặc chữ ký, kiểm tra lại `accessKey` và `secretKey`. |
+| `HTTP 403, mã không có` | Máy chủ MoMo chặn địa chỉ mạng của máy đang chạy. Chạy `bash scripts/check-momo.sh` trên chính máy đó để kiểm tra. |
 | Quay về báo "sai chữ ký" | `.env` đã đổi mã sau khi tạo giao dịch, đặt đơn mới để thử lại. |
 
 Ý nghĩa đầy đủ: [bảng mã kết quả của MoMo](https://developers.momo.vn/v3/docs/payment/api/result-handling/resultcode/).

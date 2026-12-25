@@ -111,14 +111,14 @@ export async function createMomoPayment(
     autoCapture: true,
     lang: 'vi',
   };
-  const { data } = await axios.post(
+  const { data, status } = await axios.post(
     cfg.createUrl,
     { ...body, signature: signMomoCreate(body, cfg) },
     // Đọc cả phản hồi 4xx vì MoMo ghi mã lỗi trong nội dung
     { timeout: MOMO_TIMEOUT_MS, validateStatus: () => true },
   );
   if (data?.resultCode !== 0 || !data?.payUrl) {
-    throw new Error(`MoMo từ chối tạo giao dịch (mã ${data?.resultCode ?? 'không rõ'}): ${data?.message ?? ''}`);
+    throw new Error(`MoMo từ chối tạo giao dịch (HTTP ${status}, mã ${data?.resultCode ?? 'không có'}): ${data?.message ?? ''}`);
   }
   return { payUrl: String(data.payUrl), txnRef };
 }
