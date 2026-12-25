@@ -73,7 +73,7 @@ describe('Đơn hàng trên MySQL thật', () => {
       (await dataSource.getRepository(Order).findOneOrFail({ where: { id }, select: ['id', 'pending_compensations'] })).pending_compensations;
     const stepsCalled = () => post.mock.calls.map(([url]) => String(url).split('/').pop()).sort();
 
-    const order = newOrder({ status: OrderStatus.PAID, payment_method: 'ATM', voucher_code: 'CSM20K' });
+    const order = newOrder({ status: OrderStatus.PAID, payment_method: 'MOMO', voucher_code: 'CSM20K' });
     order.items = [
       { product_id: 'p1', product_name_snapshot: 'Milo', price_snapshot: 10000, quantity: 1, item_type: 'PRODUCT' } as OrderItem,
     ];

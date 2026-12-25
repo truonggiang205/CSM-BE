@@ -136,7 +136,7 @@ nano .env      # Ctrl+O, Enter để lưu; Ctrl+X để thoát
   - điền `SMTP_USER="ban@gmail.com"`, `SMTP_PASS="<App Password 16 ký tự>"`, `SMTP_FROM="CSM <ban@gmail.com>"` (App Password tạo ở *Tài khoản Google → Bảo mật → Mật khẩu ứng dụng*), **hoặc**
   - tạm đặt `REGISTER_REQUIRE_EMAIL_OTP="false"`.
 - **Email đơn hàng**: khách nhận email mỗi khi đơn đổi trạng thái, dùng chung `SMTP_*` ở trên. Tắt riêng bằng `ORDER_EMAIL_ENABLED="false"`. Tài khoản demo `@csm.vn` không được gửi email (`ORDER_EMAIL_SKIP_DOMAINS`), muốn thử thì đăng ký bằng email thật.
-- **Thanh toán**: ZaloPay dùng chế độ mô phỏng (`PAYMENT_SIMULATION="true"`). **Ví MoMo** đi qua **cổng MoMo sandbox** khi điền 3 biến `MOMO_*` (xem `docs/huong-dan-momo-sandbox.md`). Phương thức **Thẻ ATM / VNPay** đi qua **cổng VNPay sandbox thật** khi điền `VNPAY_TMN_CODE` và `VNPAY_HASH_SECRET` (xem `docs/huong-dan-vnpay-sandbox.md`); để trống thì cũng quay về mô phỏng.
+- **Thanh toán**: ZaloPay dùng chế độ mô phỏng (`PAYMENT_SIMULATION="true"`). **Ví MoMo** đi qua **cổng MoMo sandbox** khi điền 3 biến `MOMO_*` (xem `docs/huong-dan-momo-sandbox.md`). Khách không có ví vẫn trả được bằng thẻ ATM ngay trên trang MoMo. Để trống 3 biến này thì MoMo quay về mô phỏng.
 - **Không** đặt lại các mật khẩu mẫu trong README cho VPS: repo công khai nên ai cũng biết. Muốn dễ nhớ thì tự đặt mật khẩu khác ở `SEED_*_PASSWORD` rồi chạy lại seed.
 
 ---
