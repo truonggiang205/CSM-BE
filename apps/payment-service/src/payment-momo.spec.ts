@@ -164,6 +164,30 @@ describe('Cổng MoMo sandbox', () => {
       expect(payments).toHaveLength(0);
     });
 
+    it('Khách gửi method khác với đơn: vẫn theo phương thức của đơn, không nhận được link mô phỏng', async () => {
+      mockedAxios.post.mockResolvedValue({ status: 200, data: { resultCode: 0, payUrl: 'https://test-payment.momo.vn/pay' } });
+      const owner: any = { headers: { 'x-user-id': 'u1', 'x-user-role': 'CUSTOMER' } };
+      const result: any = await controller.createPayment({ orderId: ORDER_ID, amount: 1, method: 'ZALOPAY' }, owner);
+      expect(result.provider).toBe('MOMO');
+      expect(result.token).toBeUndefined();
+    });
+
+    it('Đơn quá thời gian chờ thanh toán ở trang Cài đặt thì không mở được cổng', async () => {
+      const respond = (minutes: number) =>
+        mockedAxios.get.mockImplementation((url: string) =>
+          Promise.resolve({
+            data: url.endsWith('/settings')
+              ? { paymentTimeoutMinutes: 30 }
+              : { ...pendingOrder, created_at: new Date(Date.now() - minutes * 60_000).toISOString() },
+          }),
+        );
+      mockedAxios.post.mockResolvedValue({ status: 200, data: { resultCode: 0, payUrl: 'https://test-payment.momo.vn/pay' } });
+      respond(20);
+      expect(await create()).toMatchObject({ provider: 'MOMO' });
+      respond(31);
+      await expect(create()).rejects.toThrow('quá hạn');
+    });
+
     it('Chưa cấu hình MoMo thì dùng trang mô phỏng', async () => {
       delete process.env.MOMO_SECRET_KEY;
       expect((await create()).paymentUrl).toContain('/payments/simulate-success/');

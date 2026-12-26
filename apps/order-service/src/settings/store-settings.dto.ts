@@ -48,9 +48,6 @@ export class UpdateStoreSettingsDto {
 
   @IsBoolean()
   enableZalopay: boolean;
-
-  @IsBoolean()
-  enableAtm: boolean;
 }
 
 export type StoreSettingsView = UpdateStoreSettingsDto & { updatedAt: string | null };

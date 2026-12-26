@@ -25,7 +25,6 @@ export function defaultStoreSettings(): StoreSettingsView {
     enableCod: true,
     enableMomo: true,
     enableZalopay: true,
-    enableAtm: true,
     updatedAt: null,
   };
 }
@@ -45,9 +44,6 @@ export function isPaymentMethodEnabled(method: string | undefined | null, s: Sto
       return s.enableMomo;
     case 'ZALOPAY':
       return s.enableZalopay;
-    case 'ATM':
-    case 'VNPAY':
-      return s.enableAtm;
     default:
       return false;
   }
@@ -77,7 +73,6 @@ export class StoreSettingsService {
       enableCod: Boolean(row.enable_cod),
       enableMomo: Boolean(row.enable_momo),
       enableZalopay: Boolean(row.enable_zalopay),
-      enableAtm: Boolean(row.enable_atm),
       updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null,
     };
   }
@@ -97,7 +92,7 @@ export class StoreSettingsService {
   }
 
   async update(dto: UpdateStoreSettingsDto, updatedBy: string | null): Promise<StoreSettingsView> {
-    if (!dto.enableCod && !dto.enableMomo && !dto.enableZalopay && !dto.enableAtm) {
+    if (!dto.enableCod && !dto.enableMomo && !dto.enableZalopay) {
       throw new HttpException('Phải bật ít nhất một phương thức thanh toán', HttpStatus.BAD_REQUEST);
     }
     const row = this.repo.create({
@@ -113,7 +108,6 @@ export class StoreSettingsService {
       enable_cod: dto.enableCod,
       enable_momo: dto.enableMomo,
       enable_zalopay: dto.enableZalopay,
-      enable_atm: dto.enableAtm,
       updated_by: updatedBy,
     });
     const saved = await this.repo.save(row);
