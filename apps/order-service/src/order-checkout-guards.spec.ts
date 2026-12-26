@@ -89,7 +89,7 @@ describe('Chốt chặn khi tạo đơn', () => {
 
   it('đơn online 0đ -> coi như đã thanh toán, trừ kho luôn, không mở cổng thanh toán', async () => {
     discountAmount = 200_000;
-    const res = await controller.createOrder(req, dto({ paymentMethod: 'ATM', voucherCode: 'FREE100', expectedTotal: 0 }));
+    const res = await controller.createOrder(req, dto({ paymentMethod: 'MOMO', voucherCode: 'FREE100', expectedTotal: 0 }));
     expect(res).toMatchObject({ status: OrderStatus.PAID, paymentUrl: '' });
     expect(orders.save.mock.calls[0][0].paid_at).toBeInstanceOf(Date);
     expect(postsTo('/inventory/confirm-deduct')).toHaveLength(1);
@@ -100,7 +100,7 @@ describe('Chốt chặn khi tạo đơn', () => {
     const reviews = { findOne: jest.fn(), create: jest.fn((r) => r), save: jest.fn(async (r) => r) };
     controller = new OrderController(orders as any, {} as any, reviews as any);
     const review = (status: OrderStatus) => {
-      orders.findOne.mockResolvedValue({ id: 'o1', user_id: 'usr-1', status, payment_method: 'ATM', items: [] });
+      orders.findOne.mockResolvedValue({ id: 'o1', user_id: 'usr-1', status, payment_method: 'MOMO', items: [] });
       return controller.createOrderReview('o1', req, { rating: 5, comment: 'Ngon' });
     };
     await expect(review(OrderStatus.PAID)).rejects.toMatchObject({ status: HttpStatus.BAD_REQUEST });

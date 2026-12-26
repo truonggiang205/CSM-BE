@@ -94,7 +94,7 @@ async function seed() {
 
   // 4. SEED 87 ORDERS & ORDER_ITEMS
   console.log('Seeding 87 orders into csm_order.orders & order_items...');
-  const paymentMethods = ['MOMO', 'ZALOPAY', 'COD', 'ATM'];
+  const paymentMethods = ['MOMO', 'ZALOPAY', 'COD'];
   const orderStatuses = ['PENDING', 'CONFIRMED', 'PAID', 'SHIPPED', 'CANCELLED'];
 
   for (let i = 1; i <= 87; i++) {
@@ -104,7 +104,7 @@ async function seed() {
     const paymentMethod = paymentMethods[i % paymentMethods.length];
     // Distribute realistic statuses matching order flow:
     // - COD không dừng ở PENDING (vào thẳng CONFIRMED)
-    // - Online (MOMO/ZALOPAY/ATM) không dừng ở CONFIRMED (qua cổng thanh toán lên thẳng PAID)
+    // - Online (MOMO/ZALOPAY) không dừng ở CONFIRMED (qua cổng thanh toán lên thẳng PAID)
     const rand = Math.random();
     let status = rand < 0.45 ? 'SHIPPED' : rand < 0.70 ? 'PAID' : rand < 0.85 ? 'CONFIRMED' : rand < 0.95 ? 'PENDING' : 'CANCELLED';
     if (paymentMethod === 'COD' && status === 'PENDING') status = 'CONFIRMED';

@@ -31,7 +31,7 @@ Repo này chứa **backend** viết theo kiến trúc **microservices** bằng N
 - Đăng ký tài khoản có **xác thực email bằng mã OTP 6 số**, đăng nhập, quên mật khẩu qua OTP, cập nhật hồ sơ và ảnh đại diện.
 - Xem danh mục và chi tiết sản phẩm, tìm kiếm, lọc, lưu sản phẩm yêu thích (wishlist).
 - **Chọn chi nhánh gần nhất** theo toạ độ GPS (công thức Haversine) và xem tồn kho của từng chi nhánh.
-- Đặt hàng với các phương thức **COD, ATM/VNPay** (cổng VNPay sandbox), **MoMo** (cổng MoMo sandbox), **ZaloPay** (mô phỏng).
+- Đặt hàng với các phương thức **COD**, **MoMo** (cổng MoMo sandbox, trả bằng ví hoặc thẻ ATM trên trang MoMo), **ZaloPay** (mô phỏng).
 - Áp **voucher**, mua **Flash Sale (Giờ Vàng)**, mua **combo**, vòng quay may mắn.
 - Theo dõi đơn hàng của mình, huỷ đơn chưa thanh toán, đánh giá đơn đã nhận.
 
@@ -90,7 +90,7 @@ stateDiagram-v2
    ├── product-service      (3002) ── csm_product    Sản phẩm, danh mục, wishlist, storefront
    ├── inventory-service    (3003) ── csm_inventory  Chi nhánh, tồn kho, sổ kho, Saga kho
    ├── order-service        (3004) ── csm_order      Đặt hàng (Saga), trạng thái đơn, đánh giá, cài đặt
-   ├── payment-service      (3005)                   VNPay, MoMo sandbox và trang mô phỏng
+   ├── payment-service      (3005)                   MoMo sandbox và trang mô phỏng
    ├── notification-service (3006) ── csm_notification  Thông báo trong ứng dụng, đăng ký nhận tin
    └── discount-service     (3007) ── csm_discount   Voucher, Flash Sale, combo, vòng quay
                            │
@@ -331,7 +331,7 @@ CSM-BE/
 │   ├── product-service/          # product.controller, storefront/, entities, migrations
 │   ├── inventory-service/        # inventory + branch controller, Saga kho, migrations
 │   ├── order-service/            # order.controller (Saga), messaging/ (outbox), settings/, migrations
-│   ├── payment-service/          # payment.controller (VNPay sandbox, mô phỏng), sổ giao dịch, migrations
+│   ├── payment-service/          # payment.controller (MoMo sandbox, mô phỏng), sổ giao dịch, migrations
 │   ├── notification-service/     # consumer RabbitMQ (messaging/), thông báo + newsletter, migrations
 │   └── discount-service/         # voucher, flash sale, combo, spin wheel, migrations
 ├── libs/
@@ -375,7 +375,7 @@ Danh sách đầy đủ kèm chú thích nằm trong [`.env.example`](.env.examp
 
 ## ⚠️ 10. Hạn chế đã biết
 
-- **Chưa nhận tiền thật:** VNPay và MoMo chạy ở môi trường sandbox, cần điền mã merchant (xem hướng dẫn [VNPay](docs/huong-dan-vnpay-sandbox.md), [MoMo](docs/huong-dan-momo-sandbox.md)); chưa cấu hình thì dùng trang mô phỏng. ZaloPay luôn là mô phỏng. Hoàn tiền do quản lý chuyển tay rồi bấm xác nhận, chưa gọi API hoàn tiền của cổng.
+- **Chưa nhận tiền thật:** MoMo chạy ở môi trường sandbox, cần điền mã merchant (xem [hướng dẫn MoMo](docs/huong-dan-momo-sandbox.md)); chưa cấu hình thì dùng trang mô phỏng. ZaloPay luôn là mô phỏng. Hoàn tiền do quản lý chuyển tay rồi bấm xác nhận, chưa gọi API hoàn tiền của cổng.
 - **Bản NestJS 10:** còn một số cảnh báo `npm audit` mức trung bình chỉ hết khi nâng phiên bản lớn của NestJS và TypeORM.
 - **Thông báo mới ở trong ứng dụng:** sự kiện đơn hàng đã đi qua RabbitMQ và được lưu MySQL, nhưng chưa gửi email/SMS/push cho từng trạng thái đơn (email hiện chỉ dùng cho OTP).
 - **RabbitMQ chạy một node:** đủ cho một máy chủ của đồ án; chưa dựng cụm (cluster / quorum queue) để chịu lỗi khi cả máy chủ hỏng.

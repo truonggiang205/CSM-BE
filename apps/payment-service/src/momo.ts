@@ -1,6 +1,6 @@
 import * as crypto from 'crypto';
 import axios from 'axios';
-import { buildTxnRef } from './vnpay';
+import { buildTxnRef } from './txn-ref';
 
 /**
  * Tích hợp cổng MoMo (môi trường sandbox) theo tài liệu "MoMo Payment API v2" (developers.momo.vn).

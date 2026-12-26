@@ -69,7 +69,7 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
     .filter(([k]) => todayCampaign && k.startsWith(`${todayCampaign.name}::`))
     .map(([, v]) => v);
 
-  const paymentMethods = ['COD', 'MOMO', 'ZALOPAY', 'ATM'] as const;
+  const paymentMethods = ['COD', 'MOMO', 'ZALOPAY'] as const;
 
   // Chuẩn bị dữ liệu đồng bộ sang csm_discount & csm_inventory sau khi insert orders
   const voucherUsagesDraft: Array<Partial<VoucherUsage>> = [];
@@ -107,7 +107,6 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
           enable_cod: true,
           enable_momo: true,
           enable_zalopay: true,
-          enable_atm: true,
           updated_by: admin.email,
         }),
       );
@@ -166,13 +165,12 @@ export async function seedOrderModule(ctx: SeedContext): Promise<void> {
             ]);
 
       // Ràng buộc nghiệp vụ thanh toán hợp lệ:
-      // - PENDING chỉ dùng thanh toán online (MOMO/ZALOPAY/ATM)
+      // - PENDING chỉ dùng thanh toán online (MOMO/ZALOPAY)
       // - CONFIRMED chỉ dùng COD
       let paymentMethod: (typeof paymentMethods)[number] = pickWeighted(rng, [
         { value: 'COD', weight: 48 },
-        { value: 'MOMO', weight: 24 },
+        { value: 'MOMO', weight: 36 },
         { value: 'ZALOPAY', weight: 16 },
-        { value: 'ATM', weight: 12 },
       ]);
       if (status === OrderStatus.PENDING && paymentMethod === 'COD') paymentMethod = 'MOMO';
       if (status === OrderStatus.PAID && paymentMethod === 'COD') paymentMethod = 'ZALOPAY';
