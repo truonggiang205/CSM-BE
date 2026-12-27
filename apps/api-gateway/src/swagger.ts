@@ -11,7 +11,7 @@ export function setupSwagger(app: INestApplication): void {
       '- **Product Service** (Port 3002): Quản lý danh mục và thông tin sản phẩm.\n' +
       '- **Inventory Service** (Port 3003): Quản lý chi nhánh (Haversine GPS), tồn kho đa chi nhánh, Saga giữ/trừ/hoàn kho với Pessimistic Locking và Idempotency.\n' +
       '- **Order Service** (Port 3004): Quản lý vòng đời đơn hàng (State Machine), điều phối phân tán Saga, truy vấn lọc đơn đa tiêu chí theo chi nhánh.\n' +
-      '- **Payment Service** (Port 3005): Cổng VNPay và MoMo sandbox, trang mô phỏng khi chưa cấu hình cổng.\n' +
+      '- **Payment Service** (Port 3005): Cổng MoMo sandbox, trang mô phỏng khi chưa cấu hình cổng.\n' +
       '- **Notification Service** (Port 3006): Nhận sự kiện đơn hàng qua RabbitMQ, lưu thông báo trong ứng dụng và email đăng ký nhận tin.\n'
     )
     .setVersion('1.0.0')
@@ -660,7 +660,7 @@ export function setupSwagger(app: INestApplication): void {
       post: {
         tags: ['5. Orders'],
         summary: 'Đặt hàng mới (COD hoặc Trực tuyến)',
-        description: 'Xác thực tồn kho, gọi Saga giữ hàng tạm thời (reserve-stock), lưu đơn hàng PENDING. Nếu chọn phương thức trực tuyến (MOMO/ATM), hệ thống tạo link thanh toán mô phỏng.',
+        description: 'Xác thực tồn kho, gọi Saga giữ hàng tạm thời (reserve-stock), lưu đơn hàng PENDING. Nếu chọn phương thức trực tuyến (MOMO/ZALOPAY), hệ thống tạo link thanh toán.',
         security: [{ BearerAuth: [] }],
         requestBody: {
           required: true,
@@ -672,7 +672,7 @@ export function setupSwagger(app: INestApplication): void {
                 properties: {
                   branchId: { type: 'string', example: 'br-01' },
                   shippingAddress: { type: 'string', example: '123 Đường Nguyễn Huệ, Quận 1, TP.HCM' },
-                  paymentMethod: { type: 'string', enum: ['COD', 'MOMO', 'ATM'], example: 'COD' },
+                  paymentMethod: { type: 'string', enum: ['COD', 'MOMO', 'ZALOPAY'], example: 'COD' },
                   items: {
                     type: 'array',
                     items: {
@@ -722,7 +722,7 @@ export function setupSwagger(app: INestApplication): void {
           { name: 'fromDate', in: 'query', schema: { type: 'string', format: 'date-time' } },
           { name: 'toDate', in: 'query', schema: { type: 'string', format: 'date-time' } },
           { name: 'paymentState', in: 'query', description: 'UNPAID = PENDING (online) + CONFIRMED (COD chưa thu tiền); bỏ qua status', schema: { type: 'string', enum: ['UNPAID'] } },
-          { name: 'paymentMethod', in: 'query', schema: { type: 'string', enum: ['COD', 'MOMO', 'ZALOPAY', 'ATM'] } },
+          { name: 'paymentMethod', in: 'query', schema: { type: 'string', enum: ['COD', 'MOMO', 'ZALOPAY'] } },
         ],
         responses: {
           200: {
@@ -1072,8 +1072,8 @@ export function setupSwagger(app: INestApplication): void {
     '/api/v1/payments/create': {
       post: {
         tags: ['6. Payments'],
-        summary: 'Tạo link thanh toán trực tuyến (VNPay, MoMo sandbox hoặc trang mô phỏng)',
-        description: 'Đơn ATM và MOMO đi qua cổng VNPay và MoMo khi đã cấu hình; còn lại là trang mô phỏng gắn token JWT thời hạn 10 phút. BẢO MẬT: Bắt buộc xác thực chủ đơn hoặc ADMIN.',
+        summary: 'Tạo link thanh toán trực tuyến (MoMo sandbox hoặc trang mô phỏng)',
+        description: 'Đơn MOMO đi qua cổng MoMo khi đã cấu hình; còn lại là trang mô phỏng gắn token JWT thời hạn 10 phút. BẢO MẬT: Bắt buộc xác thực chủ đơn hoặc ADMIN.',
         security: [{ BearerAuth: [] }],
         requestBody: {
           required: true,
@@ -1085,7 +1085,7 @@ export function setupSwagger(app: INestApplication): void {
                 properties: {
                   orderId: { type: 'string', example: 'b6f4e667-15d9-43c2-8419-f5ce8c843c08' },
                   amount: { type: 'number', example: 70000 },
-                  method: { type: 'string', enum: ['MOMO', 'ATM'], example: 'MOMO' },
+                  method: { type: 'string', enum: ['MOMO', 'ZALOPAY'], example: 'MOMO' },
                 },
               },
             },
@@ -1107,30 +1107,6 @@ export function setupSwagger(app: INestApplication): void {
           400: { description: 'Đơn hàng COD không được thanh toán trực tuyến' },
           403: { description: 'Không có quyền thanh toán đơn hàng này' },
         },
-      },
-    },
-
-    '/api/v1/payments/vnpay/return': {
-      get: {
-        tags: ['6. Payments'],
-        summary: 'Return URL của VNPay sandbox (trình duyệt khách quay về sau khi thanh toán)',
-        description: 'Kiểm tra chữ ký HMAC-SHA512 (vnp_SecureHash), đối chiếu số tiền, nếu vnp_ResponseCode = 00 thì chuyển đơn PENDING -> CONFIRMED -> PAID (idempotent), rồi chuyển hướng về /orders/{orderId}?payment=success|failed|invalid|error. Công khai, không cần JWT.',
-        parameters: [
-          { name: 'vnp_TxnRef', in: 'query', required: true, schema: { type: 'string' }, description: '<orderId>-<hậu tố thời gian>' },
-          { name: 'vnp_Amount', in: 'query', required: true, schema: { type: 'string' } },
-          { name: 'vnp_ResponseCode', in: 'query', required: true, schema: { type: 'string' } },
-          { name: 'vnp_SecureHash', in: 'query', required: true, schema: { type: 'string' } },
-        ],
-        responses: { 200: { description: 'Trang HTML chuyển hướng về frontend' } },
-      },
-    },
-
-    '/api/v1/payments/vnpay/ipn': {
-      get: {
-        tags: ['6. Payments'],
-        summary: 'IPN của VNPay (máy chủ VNPay gọi máy chủ CSM báo kết quả giao dịch)',
-        description: 'Trả JSON { RspCode, Message } theo chuẩn VNPay: 00 thành công, 01 không thấy đơn, 02 đơn đã xác nhận, 04 sai số tiền, 97 sai chữ ký, 99 lỗi khác.',
-        responses: { 200: { description: '{ "RspCode": "00", "Message": "Confirm Success" }' } },
       },
     },
 

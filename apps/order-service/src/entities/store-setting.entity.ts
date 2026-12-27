@@ -43,9 +43,6 @@ export class StoreSetting {
   @Column({ type: 'boolean', default: true })
   enable_zalopay: boolean;
 
-  @Column({ type: 'boolean', default: true })
-  enable_atm: boolean;
-
   @UpdateDateColumn()
   updated_at: Date;
 

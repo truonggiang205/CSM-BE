@@ -80,7 +80,7 @@ const PAYMENT_METHOD_LABEL: Record<string, string> = {
   COD: 'Tiền mặt khi nhận hàng (COD)',
   MOMO: 'Ví MoMo',
   ZALOPAY: 'Ví ZaloPay',
-  ATM: 'Thẻ ATM / VNPay',
+  ATM: 'Thẻ ATM',
 };
 
 export function escapeHtml(value: unknown): string {

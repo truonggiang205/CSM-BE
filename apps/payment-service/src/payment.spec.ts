@@ -93,7 +93,7 @@ describe('PaymentController (Unit Tests)', () => {
       };
 
       const res = await controller.createPayment(
-        { orderId: 'order-admin', amount: 100000, method: 'ATM' },
+        { orderId: 'order-admin', amount: 100000, method: 'MOMO' },
         mockReq,
       );
 
@@ -257,7 +257,7 @@ describe('PaymentController (Unit Tests)', () => {
         data: {
           id: 'order-confirmed',
           total_amount: 100000,
-          payment_method: 'ATM',
+          payment_method: 'MOMO',
           status: 'CONFIRMED',
         },
       });

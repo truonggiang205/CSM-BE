@@ -46,7 +46,6 @@ describe('API Gateway với token hết hạn ở đường dẫn công khai', (
 
 describe('API Gateway cho cổng thanh toán gọi lại không cần JWT', () => {
   it.each([
-    ['GET', 'payments/vnpay/return'],
     ['GET', 'payments/momo/return'],
     ['POST', 'payments/momo/ipn'],
   ])('%s %s', (method, path) => expect(isPublicEndpoint(method, `/api/v1/${path}`)).toBe(true));

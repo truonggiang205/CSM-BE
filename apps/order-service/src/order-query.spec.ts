@@ -47,7 +47,7 @@ describe('Order Service Query Tests (CSM-29: GET /orders/my, GET /orders, GET /o
       user_id: 'usr-customer-02',
       branch_id: 'br-01',
       total_amount: 300000,
-      payment_method: 'ATM',
+      payment_method: 'MOMO',
       status: OrderStatus.PAID,
       created_at: new Date('2026-10-12T10:00:00Z'),
       items: [],

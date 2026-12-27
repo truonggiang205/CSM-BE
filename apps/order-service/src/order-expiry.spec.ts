@@ -11,7 +11,7 @@ jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 
 /**
- * Saga timeout: đơn thanh toán online (MoMo / VNPay) để PENDING quá hạn thì hệ thống
+ * Saga timeout: đơn thanh toán online (MoMo / ZaloPay) để PENDING quá hạn thì hệ thống
  * tự huỷ và trả hàng đang giữ về kho, không để tồn kho bị "giam" mãi.
  */
 describe('Tự huỷ đơn online quá hạn thanh toán', () => {

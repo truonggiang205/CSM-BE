@@ -5,15 +5,7 @@ import * as jwt from 'jsonwebtoken';
 import { requireEnv } from '@csm/config';
 import { PaymentLedgerService } from './payment-ledger.service';
 import { Payment, PaymentStatus } from './entities/payment.entity';
-import {
-  VnpayConfig,
-  buildVnpayPaymentUrl,
-  getVnpayConfig,
-  isVnpaySuccess,
-  normalizeClientIp,
-  parseOrderIdFromTxnRef,
-  verifyVnpayParams,
-} from './vnpay';
+import { parseOrderIdFromTxnRef } from './txn-ref';
 import {
   MOMO_MAX_AMOUNT,
   MOMO_MIN_AMOUNT,
@@ -34,8 +26,6 @@ const getPaymentTimeoutMinutes = () => {
   const n = Number(process.env.ORDER_PAYMENT_TIMEOUT_MINUTES);
   return Number.isFinite(n) && n > 0 ? n : 15;
 };
-/** Phương thức đi qua cổng VNPay thật khi đã cấu hình; không được trả bằng trang mô phỏng */
-const isVnpayMethod = (method: unknown) => ['ATM', 'VNPAY'].includes(String(method || '').toUpperCase());
 /** Phương thức đi qua cổng MoMo thật khi đã cấu hình */
 const isMomoMethod = (method: unknown) => String(method || '').toUpperCase() === 'MOMO';
 const PAID_STATUSES = ['PAID', 'DELIVERING', 'SHIPPED'];
@@ -60,7 +50,7 @@ export function escapeHtml(str: any): string {
 
 /** Không lưu chữ ký vào sổ giao dịch */
 function withoutSignature(query: Record<string, any>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(query).filter(([key]) => !key.startsWith('vnp_SecureHash') && key !== 'signature'));
+  return Object.fromEntries(Object.entries(query).filter(([key]) => key !== 'signature'));
 }
 
 @Controller('payments')
@@ -150,15 +140,9 @@ export class PaymentController {
         throw new HttpException('Bạn không có quyền tạo thanh toán cho đơn hàng này', HttpStatus.FORBIDDEN);
       }
 
-      // Phương thức lấy từ đơn: tin giá trị client gửi thì đơn ATM trả được bằng trang mô phỏng MoMo
+      // Phương thức lấy từ đơn: tin giá trị client gửi thì đơn MoMo trả được bằng trang mô phỏng của phương thức khác
       method = String(order.payment_method || '').toUpperCase();
       this.assertPayable(order);
-    }
-
-    // Cổng VNPay thật (sandbox): dùng cho phương thức ATM / VNPAY khi đã cấu hình VNPAY_TMN_CODE + VNPAY_HASH_SECRET
-    const vnpayConfig = getVnpayConfig();
-    if (vnpayConfig && isVnpayMethod(method)) {
-      return this.createVnpayPayment(vnpayConfig, body, req);
     }
 
     // Cổng MoMo thật (sandbox): dùng khi đã cấu hình MOMO_PARTNER_CODE + MOMO_ACCESS_KEY + MOMO_SECRET_KEY
@@ -398,8 +382,8 @@ export class PaymentController {
   }
 
   /**
-   * Số phút còn lại trước khi order-service tự huỷ đơn. Dùng chung giá trị ở trang Cài đặt để link VNPay
-   * không sống lâu hơn đơn hàng (khách sẽ không trả tiền cho đơn đã huỷ).
+   * Số phút còn lại trước khi order-service tự huỷ đơn. Dùng chung giá trị ở trang Cài đặt để
+   * không mở cổng thanh toán cho đơn sắp bị huỷ.
    */
   private async getRemainingMinutes(order: any): Promise<number> {
     let timeout = getPaymentTimeoutMinutes();
@@ -414,7 +398,7 @@ export class PaymentController {
     return Math.floor(timeout - elapsed);
   }
 
-  /** Đơn còn trả được qua cổng thật, kèm số tiền lấy từ đơn hàng (không tin số tiền client gửi) và số phút còn lại */
+  /** Đơn còn trả được qua cổng thật, kèm số tiền lấy từ đơn hàng (không tin số tiền client gửi) */
   private async loadPayableOrder(orderId: string) {
     const order = await this.fetchOrder(orderId);
     if (!order) {
@@ -425,34 +409,10 @@ export class PaymentController {
     if (!Number.isFinite(amount) || amount <= 0) {
       throw new HttpException('Số tiền đơn hàng không hợp lệ', HttpStatus.BAD_REQUEST);
     }
-    const expireMinutes = await this.getRemainingMinutes(order);
-    if (expireMinutes < 1) {
+    if ((await this.getRemainingMinutes(order)) < 1) {
       throw new HttpException('Đơn hàng đã quá hạn thanh toán, vui lòng đặt lại', HttpStatus.BAD_REQUEST);
     }
-    return { order, amount, expireMinutes };
-  }
-
-  // Tạo URL thanh toán VNPay có chữ ký HMAC-SHA512
-  private async createVnpayPayment(cfg: VnpayConfig, body: { orderId: string }, req: Request) {
-    const { order, amount, expireMinutes } = await this.loadPayableOrder(body.orderId);
-
-    const { url, txnRef } = buildVnpayPaymentUrl(cfg, {
-      orderId: body.orderId,
-      amount,
-      ipAddr: normalizeClientIp((req.headers['x-forwarded-for'] as string) || req.ip),
-      returnUrl: `${getPublicGatewayUrl()}/api/v1/payments/vnpay/return`,
-      expireMinutes,
-    });
-    await this.ledger.ensure(order, 'VNPAY', txnRef);
-
-    console.log(`[PaymentService] Tạo link VNPay cho Order ${body.orderId}, TxnRef ${txnRef}, số tiền ${amount}`);
-    return {
-      success: true,
-      message: 'Đã tạo link thanh toán VNPay',
-      provider: 'VNPAY',
-      paymentUrl: url,
-      txnRef,
-    };
+    return { order, amount };
   }
 
   // Tạo giao dịch bên MoMo rồi trả trang thanh toán của MoMo
@@ -486,87 +446,6 @@ export class PaymentController {
       paymentUrl: created.payUrl,
       txnRef: created.txnRef,
     };
-  }
-
-  /** Ghi giao dịch VNPay thành công vào sổ rồi cập nhật đơn. Số tiền và chữ ký đã được kiểm tra trước đó. */
-  private recordVnpay(order: any, query: Record<string, any>) {
-    return this.ledger
-      .ensure(order, 'VNPAY', String(query.vnp_TxnRef))
-      .then((payment) =>
-        this.ledger.recordReceived(payment, {
-          providerTransactionNo: query.vnp_TransactionNo ? String(query.vnp_TransactionNo) : null,
-          responseCode: String(query.vnp_ResponseCode),
-          raw: withoutSignature(query),
-        }),
-      );
-  }
-
-  private isAmountMatched(order: any, vnpAmount: unknown) {
-    return Math.round(Number(order.total_amount)) * 100 === Number(vnpAmount);
-  }
-
-  // Return URL: VNPay chuyển trình duyệt của khách về đây sau khi thanh toán
-  @Get('vnpay/return')
-  async vnpayReturn(@Query() query: Record<string, any>, @Res() res: Response) {
-    const cfg = getVnpayConfig();
-    const orderId = parseOrderIdFromTxnRef(query?.vnp_TxnRef);
-    let result: 'success' | 'failed' | 'invalid' | 'error' | 'refund' = 'failed';
-
-    if (!cfg || !orderId || !verifyVnpayParams(query, cfg.hashSecret)) {
-      result = 'invalid';
-    } else if (isVnpaySuccess(query)) {
-      try {
-        const order = await this.fetchOrder(orderId);
-        if (!order || !this.isAmountMatched(order, query.vnp_Amount)) {
-          throw new Error('Không tìm thấy đơn hoặc số tiền không khớp');
-        }
-        const payment = await this.recordVnpay(order, query);
-        result = payment.status === PaymentStatus.COMPLETED ? 'success' : 'refund';
-      } catch (err: any) {
-        // Đã ghi sổ mà đơn chưa cập nhật kịp thì job đối soát xử lý tiếp; IPN cũng có thể đã ghi nhận trước
-        const latest = await this.fetchOrder(orderId);
-        result = latest && PAID_STATUSES.includes(latest.status) ? 'success' : 'error';
-        console.error(`[PaymentService] VNPay return lỗi khi xác nhận đơn ${orderId}: ${err?.message}`);
-      }
-    }
-
-    const target = orderId
-      ? `${getFrontendUrl()}/orders/${encodeURIComponent(orderId)}?payment=${result}`
-      : `${getFrontendUrl()}/orders?payment=${result}`;
-    console.log(`[PaymentService] VNPay return TxnRef=${query?.vnp_TxnRef} code=${query?.vnp_ResponseCode} -> ${result}`);
-    return res.status(HttpStatus.OK).type('html').send(renderRedirectHtml(target, 'Đang quay lại cửa hàng...'));
-  }
-
-  // IPN: VNPay gọi máy chủ-máy chủ để báo kết quả; phản hồi theo mã RspCode của VNPay
-  @Get('vnpay/ipn')
-  async vnpayIpn(@Query() query: Record<string, any>) {
-    const cfg = getVnpayConfig();
-    if (!cfg) return { RspCode: '99', Message: 'VNPay is not configured' };
-    if (!verifyVnpayParams(query, cfg.hashSecret)) return { RspCode: '97', Message: 'Invalid signature' };
-
-    const orderId = parseOrderIdFromTxnRef(query?.vnp_TxnRef);
-    const order = orderId ? await this.fetchOrder(orderId) : null;
-    if (!order) return { RspCode: '01', Message: 'Order not found' };
-    if (!this.isAmountMatched(order, query.vnp_Amount)) return { RspCode: '04', Message: 'Invalid amount' };
-
-    const responded = { RspCode: '00', Message: 'Confirm Success' };
-    try {
-      const payment = await this.ledger.ensure(order, 'VNPAY', String(query.vnp_TxnRef));
-      if (!isVnpaySuccess(query)) {
-        await this.ledger.markFailed(payment, { responseCode: String(query.vnp_ResponseCode), raw: withoutSignature(query) });
-        return responded;
-      }
-      if (![PaymentStatus.CREATED, PaymentStatus.FAILED, PaymentStatus.RECEIVED].includes(payment.status)) {
-        return { RspCode: '02', Message: 'Order already confirmed' };
-      }
-      const recorded = await this.recordVnpay(order, query);
-      console.log(`[PaymentService] VNPay IPN: đơn ${orderId}, mã GD ${query.vnp_TransactionNo} -> ${recorded.status}`);
-      return responded;
-    } catch (err: any) {
-      // Trả 99 để VNPay gửi lại; tiền đã ghi sổ (nếu kịp) thì job đối soát cũng tự xử lý
-      console.error(`[PaymentService] VNPay IPN lỗi đơn ${orderId}: ${err?.message}`);
-      return { RspCode: '99', Message: 'Unknown error' };
-    }
   }
 
   /**
@@ -731,10 +610,6 @@ export class PaymentController {
     const paymentMethod = (order.payment_method || order.paymentMethod || '').toUpperCase();
     if (paymentMethod === 'COD') {
       throw new HttpException('Không thể thanh toán trực tuyến cho đơn hàng COD', HttpStatus.BAD_REQUEST);
-    }
-
-    if (getVnpayConfig() && isVnpayMethod(paymentMethod)) {
-      throw new HttpException('Đơn hàng này phải thanh toán qua cổng VNPay', HttpStatus.BAD_REQUEST);
     }
 
     if (getMomoConfig() && isMomoMethod(paymentMethod) && !gatewayFallback) {

@@ -33,7 +33,6 @@ const validDto = (): UpdateStoreSettingsDto => ({
   enableCod: true,
   enableMomo: false,
   enableZalopay: true,
-  enableAtm: true,
 });
 
 describe('Cài đặt cửa hàng (store_settings)', () => {
@@ -85,7 +84,7 @@ describe('Cài đặt cửa hàng (store_settings)', () => {
   });
 
   it('Tắt hết phương thức thanh toán -> 400', async () => {
-    const dto = { ...validDto(), enableCod: false, enableMomo: false, enableZalopay: false, enableAtm: false };
+    const dto = { ...validDto(), enableCod: false, enableMomo: false, enableZalopay: false };
     await expect(service.update(dto, 'admin')).rejects.toBeInstanceOf(HttpException);
   });
 
@@ -104,6 +103,7 @@ describe('Cài đặt cửa hàng (store_settings)', () => {
     expect(isPaymentMethodEnabled('momo', s)).toBe(false);
     expect(isPaymentMethodEnabled(undefined, s)).toBe(true); // mặc định COD
     expect(isPaymentMethodEnabled('BITCOIN', s)).toBe(false);
+    expect(isPaymentMethodEnabled('ATM', defaultStoreSettings())).toBe(false); // đã bỏ, thẻ trả trên trang MoMo
   });
 });
 

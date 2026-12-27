@@ -33,8 +33,8 @@ describe('Tiền COD nộp về công ty trên MySQL thật', () => {
     await addOrder(OrderStatus.SHIPPED, 'COD', 50000);
     await addOrder(OrderStatus.DELIVERING, 'COD', 70000); // chưa giao xong
     await addOrder(OrderStatus.PAID, 'MOMO', 30000);
-    await addOrder(OrderStatus.PENDING, 'ATM', 20000); // chưa trả
-    await addOrder(OrderStatus.CANCELLED, 'ATM', 20000);
+    await addOrder(OrderStatus.PENDING, 'MOMO', 20000); // chưa trả
+    await addOrder(OrderStatus.CANCELLED, 'MOMO', 20000);
     await addOrder(OrderStatus.SHIPPED, 'COD', 9000, 'br-02');
 
     const receipt = await cash.createRemittance({ branchId: 'br-01', orderIds: [first], note: ' Ca sáng ' }, 'admin@csm.vn');

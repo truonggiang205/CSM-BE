@@ -44,7 +44,7 @@ Quản lý và nhân viên luôn bị khoá vào chi nhánh `branch_id` ghi tron
 ## Quy trình tiền và hàng về công ty
 
 - **Hàng:** công ty (`ADMIN`) nhập hàng cho từng chi nhánh. Quản lý và nhân viên chỉ xem tồn kho, cảnh báo sắp hết và lịch sử xuất nhập.
-- **Tiền online** (ATM, MoMo, ZaloPay): khách trả thẳng vào tài khoản công ty.
+- **Tiền online** (MoMo, ZaloPay): khách trả thẳng vào tài khoản công ty.
 - **Tiền COD:** chi nhánh thu của khách khi giao xong, số tiền được tính là *đang giữ tại chi nhánh*. Khi chi nhánh nộp tiền, admin đối chiếu từng đơn rồi xác nhận đã nhận, hệ thống tạo **phiếu nộp tiền**. Quản lý chi nhánh chỉ xem số tiền và phiếu của chi nhánh mình.
 - Số tiền trên phiếu do server cộng từ các đơn được chọn. Mỗi đơn chỉ nằm trong một phiếu, kể cả khi hai admin bấm xác nhận cùng lúc.
 

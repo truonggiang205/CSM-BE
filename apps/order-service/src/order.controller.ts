@@ -200,7 +200,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * SAGA TIMEOUT: tìm các đơn thanh toán online (MoMo / VNPay / thẻ ATM) vẫn PENDING quá hạn
+   * SAGA TIMEOUT: tìm các đơn thanh toán online (MoMo / ZaloPay) vẫn PENDING quá hạn
    * và huỷ chúng qua đúng luồng huỷ đơn thường (release-stock, hoàn voucher, suất Giờ Vàng, combo).
    * Trả về danh sách mã đơn đã huỷ.
    */
@@ -379,7 +379,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     const idempotencyKey = this.readIdempotencyKey(req);
     if (idempotencyKey) {
       const existing = await this.findOrderByIdempotencyKey(String(userId), idempotencyKey);
-      if (existing) return this.buildCreateResponse(existing, req, true);
+      if (existing) return this.buildCreateResponse(existing, true);
     }
 
     const items = mergeLines(dto.items, (i) => i.productId);
@@ -832,7 +832,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
       // Hai request cùng mã đặt hàng chạy song song: request kia đã lưu đơn trước
       if (idempotencyKey && (err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062)) {
         const existing = await this.findOrderByIdempotencyKey(String(userId), idempotencyKey);
-        if (existing) return this.buildCreateResponse(existing, req, true);
+        if (existing) return this.buildCreateResponse(existing, true);
       }
       console.error('[OrderService] Lưu đơn thất bại, đã bù trừ:', err?.message || err);
       throw new HttpException('Lỗi hệ thống khi tạo đơn hàng. Đã hoàn lại tồn kho.', HttpStatus.INTERNAL_SERVER_ERROR);
@@ -842,7 +842,7 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     await this.orderEvents?.publishCreated(savedOrder.id);
 
     // --- BƯỚC 4: LẤY LINK THANH TOÁN NẾU LÀ CỔNG ONLINE ---
-    return this.buildCreateResponse(savedOrder, req, false);
+    return this.buildCreateResponse(savedOrder, false);
   }
 
   /** Combo vẫn đang bật nhưng một món bên trong đã ngừng bán thì không nhận đơn */
@@ -893,29 +893,25 @@ export class OrderController implements OnModuleInit, OnModuleDestroy {
     await this.orderRepository.delete(orderId);
   }
 
-  private async buildCreateResponse(order: Order, req: any, duplicated: boolean) {
-    const isOnline = ['MOMO', 'ZALOPAY', 'ATM'].includes(order.payment_method);
+  private async buildCreateResponse(order: Order, duplicated: boolean) {
+    const isOnline = ['MOMO', 'ZALOPAY'].includes(order.payment_method);
     return {
       success: true,
       message: duplicated ? 'Đơn hàng này đã được đặt trước đó' : 'Đặt hàng thành công!',
       orderId: order.id,
-      paymentUrl: isOnline && order.status === OrderStatus.PENDING ? await this.requestPaymentUrl(order, req) : '',
+      paymentUrl: isOnline && order.status === OrderStatus.PENDING ? await this.requestPaymentUrl(order) : '',
       status: order.status,
     };
   }
 
   /** Lỗi cổng thanh toán không làm hỏng đơn: khách vẫn thanh toán lại được từ trang chi tiết đơn */
-  private async requestPaymentUrl(order: Order, req: any): Promise<string> {
+  private async requestPaymentUrl(order: Order): Promise<string> {
     try {
       const paymentRes = await axios.post(
         `${PAYMENT_SERVICE_URL}/payments/create`,
         { orderId: order.id, amount: Number(order.total_amount), method: order.payment_method },
         {
-          headers: {
-            'x-internal-secret': requireEnv('INTERNAL_SECRET'),
-            // Chuyển tiếp IP khách để cổng VNPay ghi nhận vnp_IpAddr
-            ...(req.headers?.['x-forwarded-for'] ? { 'x-forwarded-for': String(req.headers['x-forwarded-for']) } : {}),
-          },
+          headers: { 'x-internal-secret': requireEnv('INTERNAL_SECRET') },
           // Dài hơn thời gian payment-service chờ MoMo tạo giao dịch (15 giây)
           timeout: 20_000,
         },
